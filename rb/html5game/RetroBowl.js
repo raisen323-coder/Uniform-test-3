@@ -1,10 +1,10 @@
 /* ---- RB mod: real rosters (inlined) ---- */
 /* Real rosters (Madden NFL 27 ratings converted to Retro Bowl 1-10 stats).
-   Loaded before RetroBowl.js. Entry: [position, first, last, skill, speed, strength, stamina, [skin, face_y, face_x]]
+   Loaded before RetroBowl.js. Entry: [position, first, last, skill, speed, strength, stamina, [skin, face_y, face_x], age]
    Positions: 1 QB, 2 RB, 3 TE, 4 WR, 5 OL, 6 DL, 7 LB, 8 CB, 9 S, 10 K */
 var RB_MAX_ROSTER = 24;
 var RB_SALARY_SCALE = 0.286;
-var RB_ROSTERS = {"0": [[1, "Josh", "Allen", 10, 7, 10, 10, [2, 2, 4]], [2, "James", "Cook", 5, 9, 6, 7, [0, 1, 0]], [4, "DJ", "Moore", 7, 8, 5, 6, [0, 0, 4]], [4, "Khalil", "Shakir", 7, 8, 4, 5, [1, 0, 7]], [4, "Keon", "Coleman", 5, 7, 5, 4, [0, 1, 2]], [3, "Dalton", "Kincaid", 6, 6, 5, 6, [2, 0, 6]], [5, "Dion", "Dawkins", 9, 4, 9, 8, [0, 3, 0]], [5, "Austin", "Corbett", 6, 3, 7, 4, [2, 0, 3]], [5, "Connor", "McGovern", 8, 3, 8, 6, [2, 0, 4]], [5, "O'Cyrus", "Torrence", 6, 2, 8, 6, [0, 5, 1]], [5, "Spencer", "Brown", 8, 4, 8, 6, [2, 1, 3]], [6, "Greg", "Rousseau", 9, 5, 9, 8, [0, 1, 3]], [6, "Bradley", "Chubb", 7, 4, 8, 5, [0, 7, 0]], [6, "Ed", "Oliver", 7, 4, 8, 6, [0, 8, 3]], [6, "Deone", "Walker", 7, 2, 7, 4, [0, 4, 1]], [7, "Terrel", "Bernard", 6, 5, 5, 6, [1, 0, 5]], [7, "Dorian", "Williams", 4, 5, 4, 5, [0, 7, 7]], [7, "Kaleb", "Elarms-Orr", 4, 5, 4, 3, [0, 7, 6]], [8, "Christian", "Benford", 5, 6, 4, 6, [0, 0, 2]], [8, "Davison", "Igbinosun", 4, 6, 4, 5, [0, 2, 6]], [9, "Cole", "Bishop", 5, 6, 4, 6, [2, 2, 6]], [9, "Amani", "Hooker", 6, 6, 4, 6, [1, 0, 7]], [10, "Tyler", "Bass", 5, 6, 5, 4, [2, 2, 1]]]};
+var RB_ROSTERS = {"0": [[1, "Josh", "Allen", 10, 7, 10, 10, [2, 2, 4], 30], [2, "James", "Cook", 5, 9, 6, 7, [0, 1, 0], 27], [4, "DJ", "Moore", 7, 8, 5, 6, [0, 0, 4], 29], [4, "Khalil", "Shakir", 7, 8, 4, 5, [1, 0, 7], 26], [4, "Keon", "Coleman", 5, 7, 5, 4, [0, 1, 2], 23], [3, "Dalton", "Kincaid", 6, 6, 5, 6, [2, 0, 6], 27], [5, "Dion", "Dawkins", 9, 4, 9, 8, [0, 3, 0], 32], [5, "Austin", "Corbett", 6, 3, 7, 4, [2, 0, 3], 30], [5, "Connor", "McGovern", 8, 3, 8, 6, [2, 0, 4], 29], [5, "O'Cyrus", "Torrence", 6, 2, 8, 6, [0, 5, 1], 26], [5, "Spencer", "Brown", 8, 4, 8, 6, [2, 1, 3], 28], [6, "Greg", "Rousseau", 9, 5, 9, 8, [0, 1, 3], 26], [6, "Bradley", "Chubb", 7, 4, 8, 5, [0, 7, 0], 30], [6, "Ed", "Oliver", 7, 4, 8, 6, [0, 8, 3], 28], [6, "Deone", "Walker", 7, 2, 7, 4, [0, 4, 1], 22], [7, "Terrel", "Bernard", 6, 5, 5, 6, [1, 0, 5], 27], [7, "Dorian", "Williams", 4, 5, 4, 5, [0, 7, 7], 25], [7, "Kaleb", "Elarms-Orr", 4, 5, 4, 3, [0, 7, 6], 23], [8, "Christian", "Benford", 5, 6, 4, 6, [0, 0, 2], 26], [8, "Davison", "Igbinosun", 4, 6, 4, 5, [0, 2, 6], 22], [9, "Cole", "Bishop", 5, 6, 4, 6, [2, 2, 6], 24], [9, "Amani", "Hooker", 6, 6, 4, 6, [1, 0, 7], 28], [10, "Tyler", "Bass", 5, 6, 5, 4, [2, 2, 1], 29]]};
 
 /* Fix: the first uniform read of a session can come back empty, which leaves that
    team's kit unset and draws it pink. If a load finds nothing, try it once more. */
@@ -48,6 +48,7 @@ function rbApplyRealRoster(team, dm, em) {
                 _yn(p, "face_y", e[7][1]);
                 _yn(p, "face_x", e[7][2]);
             }
+            if (e[8]) _yn(p, "age", e[8]);              // real age (salary depends on it)
             _yn(p, "salary", _781(team, dm, p));
             _yn(p, "signed_year", -1);
             _yn(p, "teamid", team._Er);
