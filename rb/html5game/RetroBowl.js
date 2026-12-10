@@ -25,6 +25,30 @@ var RB_ROSTERS = {"0":[[1,"Josh","Allen",10,7,10,10,[2,2,4],30],[2,"James","Cook
     };
 })();
 
+var RB_POS_BASE = {1:37, 2:34, 3:33, 4:34, 5:35, 6:35, 7:33, 8:33, 9:33, 10:37};
+
+/* Turn one roster entry into a game player record. */
+function rbMakePlayer(team, dm, e, teamid) {
+    var p = _X41(team, dm, e[0], 0, 2, 4);
+    _yn(p, "fname", e[1]);
+    _yn(p, "lname", e[2]);
+    var stats = ["skill", "speed", "strength", "stamina"];
+    for (var k = 0; k < 4; k++) {
+        _yn(p, stats[k], e[3 + k]);
+        _yn(p, "max_" + stats[k], Math.min(10, e[3 + k] + 1));
+    }
+    if (e[7]) {                                 // real look: [skin, face_y, face_x]
+        _yn(p, "skin", e[7][0]);
+        _yn(p, "face_y", e[7][1]);
+        _yn(p, "face_x", e[7][2]);
+    }
+    if (e[8]) _yn(p, "age", e[8]);              // real age (salary depends on it)
+    _yn(p, "salary", _781(team, dm, p));
+    _yn(p, "signed_year", -1);
+    _yn(p, "teamid", teamid);
+    return p;
+}
+
 function rbApplyRealRoster(team, dm, em) {
     try {
         if (team._to) { console.log("[RB mod] college mode, keeping generated roster"); return false; }
@@ -33,32 +57,257 @@ function rbApplyRealRoster(team, dm, em) {
         if (!list) { console.log("[RB mod] no real roster for team id " + team._Er); return false; }
         _Ny(team._sp);
         team._sp = _By();
-        for (var i = 0; i < list.length; i++) {
-            var e = list[i];
-            var p = _X41(team, dm, e[0], 0, 2, 4);
-            _yn(p, "fname", e[1]);
-            _yn(p, "lname", e[2]);
-            var stats = ["skill", "speed", "strength", "stamina"];
-            for (var k = 0; k < 4; k++) {
-                _yn(p, stats[k], e[3 + k]);
-                _yn(p, "max_" + stats[k], Math.min(10, e[3 + k] + 1));
-            }
-            if (e[7]) {                                 // real look: [skin, face_y, face_x]
-                _yn(p, "skin", e[7][0]);
-                _yn(p, "face_y", e[7][1]);
-                _yn(p, "face_x", e[7][2]);
-            }
-            if (e[8]) _yn(p, "age", e[8]);              // real age (salary depends on it)
-            _yn(p, "salary", _781(team, dm, p));
-            _yn(p, "signed_year", -1);
-            _yn(p, "teamid", team._Er);
-            _Or(team._sp, p);
-        }
+        for (var i = 0; i < list.length; i++) _Or(team._sp, rbMakePlayer(team, dm, list[i], team._Er));
         console.log("[RB mod] real roster loaded for team " + team._Er + ": " + list.length + " players");
+        rbApplyLeagueStrengths(dm, em);
         return true;
     } catch (err) {
         console.log("[RB mod] roster load failed: " + err);
         return false;
+    }
+}
+
+/* ---------- Team strength from real rosters ----------
+   Offense = QB/RB/TE/WR/OL, defense = DL/LB/CB/S, same as the game. Each side is the
+   average rating of its best 11 healthy players (empty spots count as a 3), put on the
+   game's 1-10 scale so the weakest real roster is about 3 and the strongest is 10.
+   Your own team uses the same scale, plus your coordinator. */
+function rbEntryRating(e) {
+    var r = Math.round((e[3] + e[4] + e[5] + e[6]) / RB_POS_BASE[e[0]] * 10);
+    return Math.max(1, Math.min(10, r));
+}
+function rbIsSide(pos, offense) { return offense ? (pos >= 1 && pos <= 5) : (pos >= 6 && pos <= 9); }
+function rbTop11Avg(ratings) {
+    ratings.sort(function (a, b) { return b - a; });
+    var sum = 0;
+    for (var i = 0; i < 11; i++) sum += (i < ratings.length ? ratings[i] : 3);
+    return sum / 11;
+}
+function rbListAvg(list, offense) {
+    var r = [];
+    for (var i = 0; i < list.length; i++) if (rbIsSide(list[i][0], offense)) r.push(rbEntryRating(list[i]));
+    return rbTop11Avg(r);
+}
+var RB_RANGE = null;
+function rbRange() {
+    if (RB_RANGE) return RB_RANGE;
+    var R = { off: [99, 0], def: [99, 0] };
+    for (var t in RB_ROSTERS) {
+        var o = rbListAvg(RB_ROSTERS[t], true), d = rbListAvg(RB_ROSTERS[t], false);
+        R.off = [Math.min(R.off[0], o), Math.max(R.off[1], o)];
+        R.def = [Math.min(R.def[0], d), Math.max(R.def[1], d)];
+    }
+    return (RB_RANGE = R);
+}
+function rbScale(avg, offense, bonus) {
+    var r = rbRange()[offense ? "off" : "def"];
+    var v = 3 + (avg - r[0]) / Math.max(0.01, r[1] - r[0]) * 7 + (bonus || 0);
+    return Math.max(1, Math.min(10, Math.round(v)));
+}
+
+/* CPU teams: set every team's offense/defense from its real roster. */
+function rbApplyLeagueStrengths(dm, em) {
+    try {
+        var g = _Jm(dm, em, 92);
+        if (!g || g._to || !g._CC) return;
+        var n = _1n(g._CC), done = 0;
+        for (var i = 0; i < n; i++) {
+            var tm = _4n(g._CC, i);
+            var uid = _5n(tm, "uid");
+            if (uid == g._Er) continue;              // your team is worked out live from your roster
+            var list = RB_ROSTERS[String(uid)];
+            if (!list) continue;
+            _yn(tm, "offense", rbScale(rbListAvg(list, true), true));
+            _yn(tm, "defense", rbScale(rbListAvg(list, false), false));
+            done++;
+        }
+        if (done) console.log("[RB mod] team strengths set from real rosters for " + done + " teams");
+    } catch (err) {
+        console.log("[RB mod] team strengths failed: " + err);
+    }
+}
+
+/* Your team: same scale, from whoever is on your roster right now (injured players
+   don't count), plus your coordinator (rating 2 = neutral). Returns null to fall back
+   to the game's own sum for small/college rosters. */
+function rbTeamStrength(g, dm, offense) {
+    try {
+        if (!g || g._to || !RB_ROSTERS[String(g._Er)]) return null;
+        var L = g._sp, n = _1n(L), r = [];
+        for (var i = 0; i < n; i++) {
+            var p = _4n(L, i);
+            if (!(_5n(p, "condition") > 0)) continue;
+            if (_Fo(g, dm, p)) continue;
+            if (!rbIsSide(_5n(p, "position"), offense)) continue;
+            r.push(_tq(g, dm, p));
+        }
+        var coach = _K_(g, dm, offense ? 102 : 101);
+        var bonus = coach && coach !== -4 ? (_5n(coach, "rating") - 2) * 0.5 : -0.5;
+        return rbScale(rbTop11Avg(r), offense, bonus);
+    } catch (err) {
+        console.log("[RB mod] team strength failed: " + err);
+        return null;
+    }
+}
+
+/* Keep CPU strengths tied to the real rosters each new season, and for older saves
+   apply them before every game. */
+(function () {
+    if (typeof _lz === "function") {
+        var newSeason = _lz;
+        _lz = function (dm, em) {
+            var r = newSeason.apply(this, arguments);
+            rbApplyLeagueStrengths(dm, em);
+            return r;
+        };
+    }
+    if (typeof _An1 === "function") {
+        var preMatch = _An1;
+        _An1 = function (dm, em) {
+            rbApplyLeagueStrengths(dm, em);
+            return preMatch.apply(this, arguments);
+        };
+    }
+})();
+
+/* ---------- Helpers shared by the trade list, the field and the commentary ---------- */
+function rbOurNames(g) {
+    var s = {};
+    try {
+        var n = _1n(g._sp);
+        for (var i = 0; i < n; i++) { var p = _4n(g._sp, i); s[_5n(p, "fname") + " " + _5n(p, "lname")] = 1; }
+    } catch (e) {}
+    return s;
+}
+function rbShort(e) { return e[1].charAt(0) + "." + e[2]; }
+
+/* ---------- Trade list: real players from the other 31 teams ---------- */
+function rbTradePlayer(g, dm) {
+    try {
+        if (!g || g._to || !RB_ROSTERS[String(g._Er)]) return null;
+        var taken = rbOurNames(g);
+        var n = _1n(g._uQ);
+        for (var i = 0; i < n; i++) { var q = _4n(g._uQ, i); taken[_5n(q, "fname") + " " + _5n(q, "lname")] = 1; }
+        for (var tries = 0; tries < 60; tries++) {
+            var t = Math.floor(Math.random() * 32);
+            if (t == g._Er) continue;
+            var list = RB_ROSTERS[String(t)];
+            if (!list) continue;
+            var e = list[Math.floor(Math.random() * list.length)];
+            if (taken[e[1] + " " + e[2]]) continue;
+            return rbMakePlayer(g, dm, e, t);
+        }
+    } catch (err) {
+        console.log("[RB mod] trade player failed: " + err);
+    }
+    return null;
+}
+
+/* ---------- On the field: opposing players are the real ones ---------- */
+function rbOpponentUid(g) {
+    var a = _5n(g._My[0], "uid"), b = _5n(g._My[1], "uid");
+    return (a == g._Er) ? b : a;
+}
+var RB_POS_GROUP = {1: [1, 2, 4, 3], 2: [2, 4, 3], 3: [3, 4, 2], 4: [4, 3, 2], 5: [5, 6],
+                    6: [6, 7], 7: [7, 6, 9], 8: [8, 9, 7], 9: [9, 8, 7], 10: [10]};
+function rbOppLook(inst, em, kn) {
+    try {
+        if (inst._K71) return kn;                       // your player
+        if (inst._4q && inst._4q !== -4) return kn;     // already a real record
+        var g = _Jm(inst, em, 92);
+        if (!g || g._to || !g._My) return kn;
+        var list = RB_ROSTERS[String(rbOpponentUid(g))];
+        if (!list) return kn;
+        var used = rbOurNames(g);
+        var all = _Qm(101);
+        for (var k in all) {
+            if (!all.hasOwnProperty(k)) continue;
+            var o = all[k];
+            if (o !== inst && !o._K71 && o._rbName) used[o._rbName] = 1;
+        }
+        var order = RB_POS_GROUP[inst._4r] || [6, 7, 8, 9, 2, 3, 4];
+        var pick = null;
+        for (var gi = 0; gi < order.length && !pick; gi++)
+            for (var i = 0; i < list.length; i++)
+                if (list[i][0] == order[gi] && !used[list[i][1] + " " + list[i][2]]) { pick = list[i]; break; }
+        if (!pick) for (var j = 0; j < list.length; j++) if (!used[list[j][1] + " " + list[j][2]]) { pick = list[j]; break; }
+        if (!pick) return kn;
+        inst._rbName = pick[1] + " " + pick[2];
+        inst._iv1 = rbShort(pick);
+        inst._2y1 = rbShort(pick) + " [" + _Yy(inst, em, pick[0]) + "]";
+        return pick[7] ? pick[7][0] : kn;
+    } catch (err) {
+        return kn;
+    }
+}
+
+/* ---------- Commentary: name the real players on the other team's drives ---------- */
+function rbDriveTeam(dm, g) {
+    var now = dm._7a1 ? dm._7a1[dm._Mo ? 1 : 0] : null;
+    for (var i = 0; i < 2; i++) if (now && _5n(g._My[i], "name") == now) return g._My[i];
+    return g._My[dm._Mo ? 1 : 0];
+}
+function rbNamer(dm, em, g, uid) {
+    var mine = (uid == g._Er), taken = mine ? {} : rbOurNames(g), list = RB_ROSTERS[String(uid)];
+    return function (pos, rank) {
+        if (mine) {
+            var p = _tx1(dm, em, pos, rank);
+            if (!p || p === -4) return null;
+            return { s: String(_5n(p, "fname")).charAt(0) + "." + _5n(p, "lname"), l: String(_5n(p, "lname")) };
+        }
+        if (!list) return null;
+        var c = 0;
+        for (var i = 0; i < list.length; i++) {
+            var e = list[i];
+            if (e[0] != pos || taken[e[1] + " " + e[2]]) continue;
+            if (++c == rank) return { s: rbShort(e), l: e[2] };
+        }
+        return null;
+    };
+}
+function rbPickOne(a) { return a[Math.floor(Math.random() * a.length)]; }
+function rbFit(full, short) { return full.length <= 28 ? full : (short.length <= 28 ? short : null); }
+function rbCommentary(dm, em, kind, msg) {
+    try {
+        var g = _Jm(dm, em, 92);
+        if (!g || g._to || !g._My) return msg;
+        var team = rbDriveTeam(dm, g);
+        if (!team || team === -4) return msg;
+        var nm = rbNamer(dm, em, g, _5n(team, "uid"));
+        var qb = nm(1, 1), rb = nm(2, 1), out = null;
+        if (kind === "run") {
+            if (!qb || !rb) return msg;
+            if (Math.random() < 0.12) {
+                var v = rbPickOne([" keeps it", " runs it himself", " scrambles"]);
+                out = rbFit(qb.s + v, qb.l + v);
+            } else {
+                var t = rbPickOne([0, 1, 2]);
+                if (t === 0) out = rbFit(qb.s + " hands it to " + rb.s, qb.l + " hands to " + rb.l);
+                else if (t === 1) out = rbFit(rb.s + " takes the handoff", rb.l + " takes it");
+                else out = rbFit(rb.s + " runs it", rb.l + " runs it");
+            }
+        } else if (kind === "pass" || kind === "hail") {
+            if (!qb) return msg;
+            var r = Math.random(), tg;
+            if (kind === "hail") tg = nm(4, 1 + Math.floor(Math.random() * 2));
+            else if (r < 0.32) tg = nm(4, 1);
+            else if (r < 0.56) tg = nm(4, 2);
+            else if (r < 0.70) tg = nm(4, 3);
+            else if (r < 0.88) tg = nm(3, 1);
+            else tg = rb;
+            if (!tg) tg = nm(4, 1) || nm(3, 1) || rb;
+            if (!tg) return msg;
+            var verb = kind === "hail" ? " airs it out to " : rbPickOne([" throws to ", " looks for ", " goes to "]);
+            out = rbFit(qb.s + verb + tg.s, qb.l + " to " + tg.l);
+        } else if (kind === "fg") {
+            var k = nm(10, 1), tn = dm._7a1 ? dm._7a1[dm._Mo ? 1 : 0] : null;
+            if (!k || !tn || msg.indexOf(tn) < 0) return msg;
+            out = msg.replace(tn, k.s);
+            if (out.length > 40) out = msg.replace(tn, k.l);
+        }
+        return out || msg;
+    } catch (err) {
+        return msg;
     }
 }
 
@@ -68325,12 +68574,13 @@ function _E41(_dm, _em, _mm) {
 							{
 									while (yyfless(_1n(_g51._uQ), _mm)) {
 											{
-													var _4q = _X41(_g51, _dm, _b51(_g51, _dm, false), _In(yyfplus(_Mm(_vt(_g51, _dm)), 1), 40), 1, 10);
+													var _4q = (typeof rbTradePlayer === "function" ? rbTradePlayer(_g51, _dm) : null);
+													if (_4q === null) { _4q = _X41(_g51, _dm, _b51(_g51, _dm, false), _In(yyfplus(_Mm(_vt(_g51, _dm)), 1), 40), 1, 10);
 													do {
 															{
 																	_yn(_4q, "teamid", _Jn(31));
 															}
-													} while (!(yyfnotequal(_5n(_4q, "teamid"), _Jm(_dm, _em, 92)._Er)));
+													} while (!(yyfnotequal(_5n(_4q, "teamid"), _Jm(_dm, _em, 92)._Er))); }
 													_Or(_g51._uQ, _4q);
 											}
 									}
@@ -83506,7 +83756,8 @@ function _3h1(_dm, _em) {
 			;if (!yyGetBool(_dm._qx1)) {
 					_dm._Xx1 = _Jm(_dm, _em, 99)._Kx1
 			}
-			;var _Yx1 = _Zx1(_dm, _em, _KN);
+			;if (typeof rbOppLook === "function") _KN = rbOppLook(_dm, _em, _KN);
+			var _Yx1 = _Zx1(_dm, _em, _KN);
 			_dm._eg1 = yyfdivide(_Mm(__x1(_Yx1)), 255);
 			_dm._fg1 = yyfdivide(_Mm(_0y1(_Yx1)), 255);
 			_dm._gg1 = yyfdivide(_Mm(_1y1(_Yx1)), 255);
@@ -87883,10 +88134,10 @@ function _1E1(_dm, _em) {
 							if (yyGetBool(_Ny1(_dm, _em, 30))) {
 									{
 											_dm._DE1 = 2;
-											_dm._mE1 = _tn(_Wm(_dm, _em, yyfplus("comm_stage_DrivePass", _Mm(_Om(_Jn(4))))), "$teamname", _dm._7a1[_im(_dm._Mo, _dm._7a1)]);
+											_dm._mE1 = _tn(_Wm(_dm, _em, yyfplus("comm_stage_DrivePass", _Mm(_Om(_Jn(4))))), "$teamname", _dm._7a1[_im(_dm._Mo, _dm._7a1)]); if (typeof rbCommentary === "function") _dm._mE1 = rbCommentary(_dm, _em, "pass", _dm._mE1);
 											if ((yyGetBool(yyfless(_dm._r11, 10))) && (yyGetBool((yyGetBool((yyGetBool(yyfequal(_dm._rV, 4))) && (yyGetBool(yyfgreaterequal(_dm._fE1[_im(!yyGetBool(_dm._Mo) ? 1 : 0, _dm._fE1)], yyfminus(_Mm(_dm._fE1[_im(_dm._Mo, _dm._fE1)]), 6)))))) || (yyGetBool((yyGetBool(yyfequal(_dm._rV, 2))) && (yyGetBool(yyfgreaterequal(_dm._fE1[_im(!yyGetBool(_dm._Mo) ? 1 : 0, _dm._fE1)], yyfminus(_Mm(_dm._fE1[_im(_dm._Mo, _dm._fE1)]), 14))))))))) {
 													{
-															_dm._mE1 = _tn(_Wm(_dm, _em, yyfplus("comm_stage_DriveHailMary", _Mm(_Om(_Jn(2))))), "$teamname", _dm._7a1[_im(_dm._Mo, _dm._7a1)]);
+															_dm._mE1 = _tn(_Wm(_dm, _em, yyfplus("comm_stage_DriveHailMary", _Mm(_Om(_Jn(2))))), "$teamname", _dm._7a1[_im(_dm._Mo, _dm._7a1)]); if (typeof rbCommentary === "function") _dm._mE1 = rbCommentary(_dm, _em, "hail", _dm._mE1);
 															_dm._vE1 = yyfplus(_dm._vE1, yyfplus(5, _Mm(_Jn(30))));
 															_dm._rE1 = true;
 															_nE1(_dm, _em, 21, 22, "comm_stage_DriveHailMary");
@@ -87914,12 +88165,12 @@ function _1E1(_dm, _em) {
 											switch (_FE1) {
 											case 0:
 													{
-															_dm._mE1 = _tn(_Wm(_dm, _em, yyfplus("comm_stage_DriveRun", _Mm(_Om(_Jn(4))))), "$teamname", _dm._7a1[_im(_dm._Mo, _dm._7a1)]);
+															_dm._mE1 = _tn(_Wm(_dm, _em, yyfplus("comm_stage_DriveRun", _Mm(_Om(_Jn(4))))), "$teamname", _dm._7a1[_im(_dm._Mo, _dm._7a1)]); if (typeof rbCommentary === "function") _dm._mE1 = rbCommentary(_dm, _em, "run", _dm._mE1);
 															break;
 													}
 											case 1:
 													{
-															_dm._mE1 = _tn(_Wm(_dm, _em, yyfplus("comm_stage_DrivePass", _Mm(_Om(_Jn(4))))), "$teamname", _dm._7a1[_im(_dm._Mo, _dm._7a1)]);
+															_dm._mE1 = _tn(_Wm(_dm, _em, yyfplus("comm_stage_DrivePass", _Mm(_Om(_Jn(4))))), "$teamname", _dm._7a1[_im(_dm._Mo, _dm._7a1)]); if (typeof rbCommentary === "function") _dm._mE1 = rbCommentary(_dm, _em, "pass", _dm._mE1);
 															break;
 													}
 											}
@@ -88231,7 +88482,7 @@ function _1E1(_dm, _em) {
 							_dm._r11 = yyfminus(_dm._r11, 4);
 							var _7F1 = _Um(round(yyfplus(_Mm(_8F1(_dm, _em)), 10)), 17, 63);
 							_dm._mE1 = _tn(_Wm(_dm, _em, "comm_stage_FieldGoal1"), "$num", _7F1);
-							_dm._mE1 = _tn(_dm._mE1, "$teamname", _dm._7a1[_im(_dm._Mo, _dm._7a1)]);
+							_dm._mE1 = _tn(_dm._mE1, "$teamname", _dm._7a1[_im(_dm._Mo, _dm._7a1)]); if (typeof rbCommentary === "function") _dm._mE1 = rbCommentary(_dm, _em, "fg", _dm._mE1);
 							_dm._3C = 7;
 							if ((yyGetBool(_4C(_dm, _em))) && (yyGetBool(yyfequal(_dm._Mo, _dm._No)))) {
 									_9F1(_dm, _em, _tx1(_dm, _em, 10, 1), "stat_attempts", 1)
@@ -102555,6 +102806,8 @@ function _L_(_dm, _em, _mm) {
 							{
 									if (yyfequal(_5n(_mm, "uid"), _g12._Er)) {
 											{
+													var _rbv = (typeof rbTeamStrength === "function" ? rbTeamStrength(_g12, _dm, true) : null);
+													if (_rbv !== null) { _yn(_mm, "offense", _rbv); return _rbv; }
 													var _uy = 0;
 													var _h12 = 1;
 													var _0n = 0;
@@ -102759,6 +103012,8 @@ function _I_(_dm, _em, _mm) {
 							{
 									if (yyfequal(_5n(_mm, "uid"), _B12._Er)) {
 											{
+													var _rbv = (typeof rbTeamStrength === "function" ? rbTeamStrength(_B12, _dm, false) : null);
+													if (_rbv !== null) { _yn(_mm, "defense", _rbv); return _rbv; }
 													var _uy = 0;
 													var _h12 = 1;
 													var _0n = 0;
