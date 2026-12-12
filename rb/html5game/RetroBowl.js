@@ -406,19 +406,104 @@ var RB_SB_LOGO_URLS = {
     for (var k in RB_SB_LOGO_URLS) RB_SB_LOGO_URLS[k] = base + RB_SB_LOGO_URLS[k] + ".png";
 })();
 
-/* Load & cache a team logo; returns the Image once ready, else null */
+/* Load & cache a team logo; returns the Image once ready, else null.
+   Uses its own cache (RB_SB.logoCache doesn't exist until the scorebug font loads). */
+var RB_LOGO_IMG = {};
 function rbGetLogo(uid) {
     var key = String(uid);
-    if (RB_SB.logoCache[key]) return RB_SB.logoCache[key].ready ? RB_SB.logoCache[key].img : null;
+    var e = RB_LOGO_IMG[key];
+    if (e) return e.ready ? e.img : null;
     var url = RB_SB_LOGO_URLS[key];
     if (!url) return null;
-    var img = new Image(); img.crossOrigin = "anonymous";
-    RB_SB.logoCache[key] = { img: img, ready: false };
-    img.onload = function () { RB_SB.logoCache[key].ready = true; };
-    img.onerror = function () { RB_SB.logoCache[key].ready = false; };
-    img.src = url;
+    e = RB_LOGO_IMG[key] = { img: new Image(), ready: false };
+    e.img.crossOrigin = "anonymous";
+    e.img.onload = function () { e.ready = true; };
+    e.img.onerror = function () { e.ready = false; console.log("[RB mod] logo for team " + key + " didn't load"); };
+    e.img.src = url;
     return null;
 }
+
+/* ---------- Team logo behind the players on the pre-match (uniform pick) screen ---------- */
+var RB_PRE_LOGO_ALPHA = 0.6;   // 1 = solid, 0 = invisible
+var RB_PRE_LOGO_SIZE = 1.05;   // logo height compared to the player's height
+var RB_PRE_TEAM = {};          // pre-match player instance id -> team uid
+var RB_LOGO_SPR = {};          // team uid -> game sprite index made from the logo
+
+/* Turn a loaded logo into a game sprite (same steps the game uses for
+   sprite_create_from_surface), so it can be drawn inside the game's own draw order. */
+function rbLogoSprite(uid) {
+    var key = String(uid);
+    if (RB_LOGO_SPR[key] !== undefined) return RB_LOGO_SPR[key];
+    var img = rbGetLogo(uid);
+    if (!img) return -1;
+    try {
+        var N = 320;
+        var cv = document.createElement("canvas");
+        cv.width = N; cv.height = N;
+        var cx = cv.getContext("2d");
+        cx.imageSmoothingEnabled = true; cx.imageSmoothingQuality = "high";
+        var a = img.naturalWidth / img.naturalHeight, w = N, h = N;
+        if (a > 1) h = N / a; else w = N * a;
+        cx.drawImage(img, (N - w) / 2, (N - h) / 2, w, h);
+        cv.complete = true;
+        var spr = new _mO3();
+        var idx = _0Z2._oO3(spr);
+        spr._31 = "rb_logo_" + key;
+        spr.width = N; spr.height = N;
+        spr._Hv3 = new _jn3(); spr._Hv3.right = N; spr._Hv3.bottom = N;
+        spr._d1 = true; spr._e1 = true; spr.preload = true;
+        spr._pO3 = 0; spr._qO3 = false;
+        spr._g1 = N / 2; spr._h1 = N / 2;          // origin in the middle
+        spr._rO3 = true; spr._OZ2 = 1; spr._sO3 = false; spr._tO3 = false;
+        spr._PZ2 = []; spr._1Y2 = []; spr._uO3 = [];
+        spr._vO3();
+        var t = new _nb3();
+        spr._1Y2[0] = t;
+        t.x = 0; t.y = 0; t._a2 = N; t._b2 = N;
+        t._fl = 0; t._gl = 0; t._hl = N; t._il = N; t._jl = N; t._kl = N;
+        t._ll = _hO3(cv); t._8Y2 = _4Y2[t._ll];
+        _wO3(t);
+        RB_LOGO_SPR[key] = idx;
+        return idx;
+    } catch (err) {
+        console.log("[RB mod] couldn't make a logo sprite for team " + key, err);
+        RB_LOGO_SPR[key] = -1;
+        return -1;
+    }
+}
+
+/* Draw the team logo, a little see-through, centred on a pre-match player. */
+function rbDrawPreMatchLogo(dm) {
+    var id = dm.id;
+    if (id != 100381 && id != 100382) return;
+    var uid = RB_PRE_TEAM[id];
+    if (uid === undefined) return;
+    var spr = rbLogoSprite(uid);
+    if (spr < 0) return;
+    var size = 20 * (dm._1f2 || 7) * RB_PRE_LOGO_SIZE;   // player sprite is 20 tall
+    var k = size / 320;
+    _9s(dm, spr, 0, dm.x, dm.y, k, k, 0, 16777215, RB_PRE_LOGO_ALPHA);
+}
+
+/* Remember which team's kit the game loads onto each pre-match player. */
+(function () {
+    if (typeof _Wr !== "function") return;
+    var loadKit = _Wr;
+    _Wr = function (dm, em, uid, inst) {
+        if (inst == 100381 || inst == 100382) { RB_PRE_TEAM[inst] = uid; rbGetLogo(uid); }
+        return loadKit.apply(this, arguments);
+    };
+})();
+
+/* Draw the logo first, then the player on top of it. */
+(function () {
+    if (typeof _2a !== "function") return;
+    var drawPlayer = _2a;
+    _2a = function (dm, em) {
+        try { rbDrawPreMatchLogo(dm); } catch (err) {}
+        return drawPlayer.apply(this, arguments);
+    };
+})();
 
 /*  Draw a team logo on the scorebug canvas.
     If the logo isn't loaded yet, fall back to the TLA text.
