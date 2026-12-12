@@ -869,9 +869,13 @@ function rbRuns(c, runs, x, cy, capH, color, align, o) {
     for (i = 0; i < runs.length; i++) {
         c.font = (capH * runs[i][1] / k).toFixed(2) + "px " + font;
         var ry = (runs[i][2] || 0) * capH;
-        if (o.stroke) { c.lineWidth = (o.strokeW || 2) / sx; c.strokeStyle = o.stroke; c.strokeText(runs[i][0], px, ry); }
+        if (o.stroke) {
+            c.lineWidth = (o.strokeW || 2) / sx; c.strokeStyle = o.stroke; c.strokeText(runs[i][0], px, ry);
+            if (o.shadow) c.shadowColor = "rgba(0,0,0,0)";      // one shadow (from the outline), not two
+        }
         c.fillStyle = color;
         c.fillText(runs[i][0], px, ry);
+        if (o.stroke && o.shadow) c.shadowColor = o.shadow;
         px += widths[i];
     }
     c.restore();
@@ -952,16 +956,18 @@ function rbTextOn(bg) { return rbLum(bg) > 0.6 ? "#111111" : "#ffffff"; }
    distance box (team colour, play clock on the right) above that team, tucked behind its logo. */
 var RB_FOX = {
     font: "'RBArchivoBlack', 'RBAnton', sans-serif",
+    tagFont: "'Arial Black', 'RBArchivoBlack', sans-serif",   // down & distance and play clock (Arial Black on Windows/Mac)
     clockBox: [449.5, 453.5, 62, 37.5], clockBoxFill: "rgba(0,0,0,0.3)",
     clock: { cy: 463.5, capH: 14.75, sx: 1.057 },
     qtr: { cy: 482.5, capH: 11.8, sx: 1.103, small: 0.79, color: "#cccccc" },
     score: { dx: 79.5, cy: 472.75, capH: 35.9, sx: 1.035 },
     pip: { dx: -26.5, step: 18.5, y: 498.5, w: 16, h: 8, r: 1, on: ["#e6e6e6", "#c4c4c4"], off: "rgba(20,20,20,0.85)" },
     bar: { x: [347.5, 516.5], y: 497.5, w: 96, h: 9.5, r: 1 },
-    tag: { x: [271, 530], y: 429, w: 159, h: 25, textX: 2, cy: 12, capH: 15, sx: 0.857, small: 0.8,
-           pcRight: 157, pcCy: 12.25, pcCapH: 13.3, pcSx: 1.03 },
+    tag: { x: [271, 530], y: 429, w: 159, h: 25, textX: 3.5, cy: 12, capH: 13.24, sx: 0.981, small: 0.8, strokeW: 1.2,
+           pcRight: 156, pcCy: 12.75, pcCapH: 11.93, pcSx: 1.152, pcStrokeW: 1.2 },
     logo: { dx: 168.5, cy: 479.5, w: 100, h: 67 },
-    silver: ["#fafafa", "#c6c6c6"], tagSilver: ["#f5f5f5", "#c8c8c8"]
+    silver: ["#fafafa", "#c6c6c6"], tagSilver: ["#f5f5f5", "#c8c8c8"],
+    glow: { color: "rgba(0,0,0,0.4)", blur: 4 }   // faint dark halo so white pieces stand off white field lines
 };
 /* top-to-bottom silver fill for text drawn with rbRuns (which puts the baseline at y = 0) */
 function rbSilver(c, capH, cols) {
@@ -978,14 +984,17 @@ function rbFoxTagRuns(s, small) {
     return [[String(s), 1]];
 }
 function rbDrawFox(c, st, now) {
-    var L = RB_FOX, F = L.font, cx = 480, i, k;
+    var L = RB_FOX, F = L.font, cx = 480, i, k, R = RB_SB.R || 1;
+    var glowBlur = L.glow.blur * R;
+    function glowOn() { c.shadowColor = L.glow.color; c.shadowBlur = glowBlur; c.shadowOffsetX = 0; c.shadowOffsetY = 0; }
+    function textGlow(o) { o.shadow = L.glow.color; o.blur = glowBlur; o.dy = 0; return o; }
     // clock box, clock, quarter
     var cb = L.clockBox;
     c.fillStyle = L.clockBoxFill; c.fillRect(cb[0], cb[1], cb[2], cb[3]);
-    rbCap(c, rbClock(st), cx, L.clock.cy, L.clock.capH, st.clockColor, "center", { font: F, sx: L.clock.sx, maxW: cb[2] - 4 });
+    rbCap(c, rbClock(st), cx, L.clock.cy, L.clock.capH, st.clockColor, "center", textGlow({ font: F, sx: L.clock.sx, maxW: cb[2] - 4 }));
     var q = rbOrd(st.qtr), qm = /^(\d)(ST|ND|RD|TH)$/.exec(q);
     rbRuns(c, qm ? [[qm[1], 1], [qm[2], L.qtr.small]] : [[q, 1]], cx, L.qtr.cy, L.qtr.capH, L.qtr.color, "center",
-           { font: F, sx: L.qtr.sx, maxW: cb[2] - 6 });
+           textGlow({ font: F, sx: L.qtr.sx, maxW: cb[2] - 6 }));
     // each team: possession bar, timeout pips, score
     for (i = 0; i < 2; i++) {
         var dir = i === 0 ? -1 : 1, scx = cx + dir * L.score.dx;
@@ -993,6 +1002,8 @@ function rbDrawFox(c, st, now) {
             rbRound(c, L.bar.x[i], L.bar.y, L.bar.w, L.bar.h, L.bar.r);
             c.fillStyle = rbPanelCol(st.uid[i]); c.fill();
         }
+        c.save();
+        glowOn();
         for (k = 0; k < 3; k++) {
             var P = L.pip, px = scx + P.dx + k * P.step;
             rbRound(c, px, P.y, P.w, P.h, P.r);
@@ -1003,7 +1014,8 @@ function rbDrawFox(c, st, now) {
             } else c.fillStyle = P.off;
             c.fill();
         }
-        rbScoreAt(c, i, scx, L.score.cy, L.score.capH, rbSilver(c, L.score.capH, L.silver), now, { font: F, sx: L.score.sx, pop: true });
+        c.restore();
+        rbScoreAt(c, i, scx, L.score.cy, L.score.capH, rbSilver(c, L.score.capH, L.silver), now, textGlow({ font: F, sx: L.score.sx, pop: true }));
     }
     // down & distance box above the team with the ball
     var K = RB_SB.tagK, tag = RB_SB.tagShown, T = L.tag;
@@ -1014,21 +1026,26 @@ function rbDrawFox(c, st, now) {
         var pc = RB_SB.pc, pcOn = pc >= 0 && !timeout;
         c.save();
         c.globalAlpha *= K;
-        c.fillStyle = tc; c.fillRect(tx, ty, T.w, T.h);
-        rbRuns(c, rbFoxTagRuns(tag, T.small), tx + T.textX, ty + T.cy, T.capH,
-               dark ? "#111111" : rbSilver(c, T.capH, L.tagSilver), "left",
-               { font: F, sx: T.sx, maxW: pcOn ? T.pcRight - T.textX - 39 : T.w - 6 });
-        if (pcOn) rbCap(c, ":" + rbPad2(pc), tx + T.pcRight, ty + T.pcCy, T.pcCapH,
-                        pc <= 5 ? "#ffd23f" : (dark ? "#111111" : rbSilver(c, T.pcCapH, L.tagSilver)), "right",
-                        { font: F, sx: T.pcSx });
+        c.save(); glowOn(); c.fillStyle = tc; c.fillRect(tx, ty, T.w, T.h); c.restore();
+        var tcol = dark ? "#111111" : rbSilver(c, T.capH, L.tagSilver);
+        rbRuns(c, rbFoxTagRuns(tag, T.small), tx + T.textX, ty + T.cy, T.capH, tcol, "left",
+               { font: L.tagFont, sx: T.sx, stroke: tcol, strokeW: T.strokeW, maxW: pcOn ? 117 : T.w - 7 });
+        if (pcOn) {
+            var pcol = pc <= 5 ? "#ffd23f" : (dark ? "#111111" : rbSilver(c, T.pcCapH, L.tagSilver));
+            rbCap(c, ":" + rbPad2(pc), tx + T.pcRight, ty + T.pcCy, T.pcCapH, pcol, "right",
+                  { font: L.tagFont, sx: T.pcSx, stroke: pcol, strokeW: T.pcStrokeW });
+        }
         c.restore();
     }
     // logos last, so they sit over the end of the bar and the corner of the box like the mock-up
+    c.save();
+    glowOn();
     for (i = 0; i < 2; i++) {
         var col = rbCol(st.uid[i]);
         rbDrawLogoFit(c, st.uid[i], cx + (i === 0 ? -1 : 1) * L.logo.dx, L.logo.cy, L.logo.w, L.logo.h,
                       st.tla[i], 30, col.p, { font: RB_F.foxWide, maxW: 92, stroke: "#ffffff", strokeW: 4.5 });
     }
+    c.restore();
 }
 
 /* CBS: one solid bar. Team-colour panels with the abbreviation on the outside and a big score
