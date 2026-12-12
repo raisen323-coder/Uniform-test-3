@@ -394,6 +394,57 @@ var RB_SB = { last: 0, st: null, cv: null, ctx: null, raf: false, disp: [0, 0], 
     } catch (e) {}
 })();
 
+/* ---------- Team logo URLs (ESPN CDN) keyed by uid ---------- */
+var RB_SB_LOGO_URLS = {
+    0:"buf",1:"mia",2:"ne",3:"nyj",4:"den",5:"kc",6:"lac",7:"lv",
+    8:"bal",9:"cin",10:"cle",11:"pit",12:"hou",13:"ind",14:"jax",15:"ten",
+    16:"dal",17:"nyg",18:"phi",19:"wsh",20:"ari",21:"lar",22:"sf",23:"sea",
+    24:"chi",25:"det",26:"gb",27:"min",28:"atl",29:"car",30:"no",31:"tb"
+};
+(function () {
+    var base = "https://a.espncdn.com/i/teamlogos/nfl/500/";
+    for (var k in RB_SB_LOGO_URLS) RB_SB_LOGO_URLS[k] = base + RB_SB_LOGO_URLS[k] + ".png";
+})();
+
+/* Load & cache a team logo; returns the Image once ready, else null */
+function rbGetLogo(uid) {
+    var key = String(uid);
+    if (RB_SB.logoCache[key]) return RB_SB.logoCache[key].ready ? RB_SB.logoCache[key].img : null;
+    var url = RB_SB_LOGO_URLS[key];
+    if (!url) return null;
+    var img = new Image(); img.crossOrigin = "anonymous";
+    RB_SB.logoCache[key] = { img: img, ready: false };
+    img.onload = function () { RB_SB.logoCache[key].ready = true; };
+    img.onerror = function () { RB_SB.logoCache[key].ready = false; };
+    img.src = url;
+    return null;
+}
+
+/*  Draw a team logo on the scorebug canvas.
+    If the logo isn't loaded yet, fall back to the TLA text.
+    c      = canvas context
+    uid    = team uid (0-31)
+    x, cy  = centre position for the logo
+    h      = target height (px in layout units)
+    maxW   = max width constraint
+    tla    = fallback abbreviation string
+    tlaOpts = full options object for the rbCap fallback call
+    tlaColor, tlaAlign = color & alignment for fallback text */
+function rbDrawLogo(c, uid, x, cy, h, maxW, tla, tlaCapH, tlaColor, tlaAlign, tlaOpts) {
+    var logo = rbGetLogo(uid);
+    if (logo) {
+        var aspect = logo.naturalWidth / logo.naturalHeight;
+        var dw = h * aspect, dh = h;
+        if (dw > maxW) { dw = maxW; dh = dw / aspect; }
+        var dx = x - dw / 2, dy = cy - dh / 2;
+        c.drawImage(logo, dx, dy, dw, dh);
+        return dw;  // return drawn width for NBC record positioning
+    }
+    // fallback to text
+    rbCap(c, tla, x, cy, tlaCapH, tlaColor, tlaAlign, tlaOpts);
+    return 0;  // 0 signals we used text fallback
+}
+
 /* Embedded fonts, all under the SIL Open Font License 1.1 (https://openfontlicense.org):
    Saira - Copyright 2020 The Saira Project Authors (https://github.com/Omnibus-Type/Saira)
    Saira Semi Condensed - Copyright 2016 The Saira Project Authors, with Reserved Font Name "Saira"
@@ -799,7 +850,8 @@ function rbDrawFox(c, st, now) {
         }
         c.restore();
         var col = rbCol(st.uid[i]);
-        rbCap(c, st.tla[i], cx + dir * 168, cy + 5, 34, col.p, "center",
+        rbDrawLogo(c, st.uid[i], cx + dir * 168, cy + 5, 34, 92,
+              st.tla[i], 34, col.p, "center",
               { font: RB_F.foxWide, maxW: 92, stroke: "#ffffff", strokeW: 4.5, shadow: "rgba(0,0,0,0.45)", blur: 3 * R, dy: 1 * R });
     }
     var K = RB_SB.tagK, tag = RB_SB.tagShown;
@@ -844,7 +896,8 @@ function rbDrawCbs(c, st, now) {
             c.fillStyle = k < st.to[i] ? tc : rbHex(tc, 0.22);
             c.fillRect(scx - 31.5 + k * 23, y0 + H * 0.89 - 1.5, 17, 3);
         }
-        rbCap(c, st.tla[i], i === 0 ? px + 42.5 : px + side - 42.5, y0 + H / 2, 21, tc, "center", { font: RB_F.cbs, maxW: 72 });
+        rbDrawLogo(c, st.uid[i], i === 0 ? px + 42.5 : px + side - 42.5, y0 + H / 2, 42, 72,
+              st.tla[i], 21, tc, "center", { font: RB_F.cbs, maxW: 72 });
     }
     var mx = x0 + side, K = RB_SB.tagK, tag = RB_SB.tagShown, topFull = H * 0.52, topH = tag ? topFull * K : 0;
     if (topH > 0.5) {
@@ -947,8 +1000,10 @@ function rbDrawNbc(c, st, now) {
         var dir = i === 0 ? -1 : 1, tc = rbTextOn(p);
         rbScoreAt(c, i, cx + dir * 84.8, y0 + 22.4, 25.6, tc, now, { font: RB_F.nbc, shadow: "rgba(0,0,0,0.3)", blur: 2 * R, dy: 1 * R, pop: true });
         var edge = cx + dir * 139.2;
-        rbCap(c, st.tla[i], edge, y0 + 16.8, 17.6, tc, i === 0 ? "right" : "left", { font: RB_F.nbc, maxW: 76, shadow: "rgba(0,0,0,0.3)", blur: 2 * R, dy: 1 * R });
-        var tlaW = Math.min(76, rbRunsWidth([[String(st.tla[i]), 1]], 17.6, 1, RB_F.nbc));
+        var logoW = rbDrawLogo(c, st.uid[i], edge, y0 + 16.8, 24, 76,
+              st.tla[i], 17.6, tc, i === 0 ? "right" : "left",
+              { font: RB_F.nbc, maxW: 76, shadow: "rgba(0,0,0,0.3)", blur: 2 * R, dy: 1 * R });
+        var tlaW = logoW > 0 ? logoW : Math.min(76, rbRunsWidth([[String(st.tla[i]), 1]], 17.6, 1, RB_F.nbc));
         rbCap(c, st.rec[i], i === 0 ? edge : edge + tlaW / 2, y0 + 34, 8, tc, i === 0 ? "right" : "center", { font: RB_F.nbc });
     }
     if (tagText) {
