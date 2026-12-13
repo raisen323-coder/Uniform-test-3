@@ -2558,7 +2558,7 @@ function rbLightCone(big) {
     var key = big ? "coneB" : "coneS";
     if (RB_LIGHT[key] !== undefined) return RB_LIGHT[key];
     try {
-        var w = big ? 340 : 270, h = big ? 60 : 50, top = big ? 250 : 190;
+        var w = big ? 340 : 270, h = big ? 68 : 64, top = big ? 250 : 190;   // reaches down to the bottom of the stands
         var cv = document.createElement("canvas");
         cv.width = w; cv.height = h;
         var c = cv.getContext("2d");
@@ -2569,9 +2569,9 @@ function rbLightCone(big) {
         };
         for (var y = 0; y < h; y += 4) {
             var t = y / h, ww = Math.round((top + (w - top) * t) / 4) * 4;
-            soft((w - ww) / 2, ww, y, 0.8 * Math.pow(1 - t, 1.0));
+            soft((w - ww) / 2, ww, y, 0.8 * (1 - Math.pow(t, 2.6)));    // stays bright most of the way down
             var core = Math.round(ww * 0.55 / 4) * 4;            // a brighter middle
-            soft((w - core) / 2, core, y, 0.4 * Math.pow(1 - t, 1.4));
+            soft((w - core) / 2, core, y, 0.4 * (1 - Math.pow(t, 1.8)));
         }
         return (RB_LIGHT[key] = rbSpriteFromCanvas(cv, "rb_light_" + key));
     } catch (err) { return (RB_LIGHT[key] = -1); }
@@ -2582,7 +2582,7 @@ function rbLightCones(dm, L) {
     for (var i = 0; i < RB_LIGHT_CONES.length; i++) {
         var big = RB_LIGHT_CONES[i][1], spr = rbLightCone(big);
         if (spr < 0) continue;
-        _9s(dm, spr, 0, RB_LIGHT_CONES[i][0], (big ? 58 : 46) / 2, 1, 1, 0, col, L.lights[1]);
+        _9s(dm, spr, 0, RB_LIGHT_CONES[i][0], (big ? 68 : 64) / 2, 1, 1, 0, col, L.lights[1]);
     }
 }
 function rbLightOn(dm) { return !!RB_LIGHT_LOOK[RB_LIGHT.cur] && !(dm._tb2 >= 6); }
