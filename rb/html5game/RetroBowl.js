@@ -2553,7 +2553,7 @@ function rbLightBands(dm) {
         rbLightRect(dm, -400, 472, 3400, 400, L.side);
     } catch (err) {}
 }
-/* One glow, white with the fade baked in: widens downward in 4-unit steps like the pixel art, brightest at the top. */
+/* One glow, white with the fade baked in: widens downward in 4-unit steps, brightest at the top and in the middle, fading out to both sides. */
 function rbLightCone(big) {
     var key = big ? "coneB" : "coneS";
     if (RB_LIGHT[key] !== undefined) return RB_LIGHT[key];
@@ -2562,13 +2562,16 @@ function rbLightCone(big) {
         var cv = document.createElement("canvas");
         cv.width = w; cv.height = h;
         var c = cv.getContext("2d");
+        var soft = function (x0, ww, y, a) {                // one row, fading out smoothly to both sides
+            var gr = c.createLinearGradient(x0, 0, x0 + ww, 0), k = [0, 0.18, 0.32, 0.5, 0.68, 0.82, 1], v = [0, 0.3, 0.72, 1, 0.72, 0.3, 0];
+            for (var i = 0; i < k.length; i++) gr.addColorStop(k[i], "rgba(255,255,255," + (a * v[i]).toFixed(3) + ")");
+            c.fillStyle = gr; c.fillRect(x0, y, ww, 4);
+        };
         for (var y = 0; y < h; y += 4) {
             var t = y / h, ww = Math.round((top + (w - top) * t) / 4) * 4;
-            c.fillStyle = "rgba(255,255,255," + (0.42 * Math.pow(1 - t, 1.1)).toFixed(3) + ")";
-            c.fillRect((w - ww) / 2, y, ww, 4);
+            soft((w - ww) / 2, ww, y, 0.55 * Math.pow(1 - t, 1.1));
             var core = Math.round(ww * 0.55 / 4) * 4;            // a brighter middle
-            c.fillStyle = "rgba(255,255,255," + (0.16 * Math.pow(1 - t, 1.6)).toFixed(3) + ")";
-            c.fillRect((w - core) / 2, y, core, 4);
+            soft((w - core) / 2, core, y, 0.2 * Math.pow(1 - t, 1.6));
         }
         return (RB_LIGHT[key] = rbSpriteFromCanvas(cv, "rb_light_" + key));
     } catch (err) { return (RB_LIGHT[key] = -1); }
