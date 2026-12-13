@@ -2510,47 +2510,84 @@ function rbWeatherForce(dm) {
     return true;
 }
 
-/* ---------- Time of day: lighting laid over the field during a game ---------- */
-var RB_LIGHT = { el: null, cur: "day", shown: "" };
+/* ---------- Time of day ----------
+   Day and Afternoon are the game's normal look. Evening and Night are graded inside the field picture
+   itself, so they stay put when the camera zooms: the stands and both sidelines are tinted first (before
+   the sideline crowd is drawn, so the people stay bright), then the grass gets a lighter grade once the
+   endzones and field logos are on it. Night: dark navy stands and sidelines over a lit field. Evening:
+   purple-red stands and sidelines over a warm, olive field. Players and the scorebug are never tinted. */
+var RB_LIGHT = { cur: "day", px: -1 };
+var RB_LIGHT_LOOK = {                  // band: [colour laid over it (r, g, b), strength 0-1]; lights: [colour, strength]
+    night:   { stands: [[8, 18, 48], 0.85],  side: [[25, 30, 60], 0.62],   field: [[70, 80, 105], 0.4],   lights: [[200, 210, 235], 0.5] },
+    evening: { stands: [[40, 30, 90], 0.58], side: [[105, 40, 115], 0.5],  field: [[150, 95, 120], 0.45], lights: [[255, 214, 224], 0.5] }
+};
+/* Stadium lights: hazy, stepped glows hanging down from the top of the stands, in pairs every stand
+   section. [x along the field in room units, big (1) or small (0)]. */
+var RB_LIGHT_CONES = [[-160, 0], [170, 1], [500, 0], [830, 1], [1160, 0], [1490, 1], [1820, 0], [2150, 1], [2480, 0], [2810, 1]];
 function rbLightPick() {
     var t = rbSetCur().time || "auto", g = rbExMaster();
+    if (t === "dusk") t = "evening";                       // the old name for evening
     if (g && g._LF) t = "day";
-    if (t === "auto") { var r = Math.random(); t = r < 0.55 ? "day" : (r < 0.75 ? "dusk" : "night"); }
+    if (t === "auto") { var r = Math.random(); t = r < 0.35 ? "day" : (r < 0.6 ? "afternoon" : (r < 0.78 ? "evening" : "night")); }
     RB_LIGHT.cur = t;
 }
-function rbLightFrame(room) {
-    var cv = document.getElementById("canvas");
-    if (!cv) return;
-    var want = (room === 17) ? RB_LIGHT.cur : "day";
-    if (want !== RB_LIGHT.shown) {
-        RB_LIGHT.shown = want;
-        cv.style.filter = want === "night" ? "brightness(.66) contrast(1.12) saturate(.88)" :
-                          want === "dusk" ? "brightness(.93) saturate(1.12) sepia(.14)" : "";
-        if (!RB_LIGHT.el) {
-            var el = RB_LIGHT.el = document.createElement("div");
-            el.id = "rb-light";
-            el.style.cssText = "position:fixed;pointer-events:none;z-index:10;display:none";
-            el.innerHTML = '<i style="position:absolute;inset:0"></i><i style="position:absolute;inset:0;mix-blend-mode:screen"></i>';
-            document.body.appendChild(el);
-        }
-        var a = RB_LIGHT.el.children[0], b = RB_LIGHT.el.children[1];
-        if (want === "night") {
-            a.style.cssText = "position:absolute;inset:0;mix-blend-mode:multiply;background:linear-gradient(180deg,rgba(40,52,120,.75),rgba(95,110,180,.42) 45%,rgba(40,52,120,.7))";
-            b.style.cssText = "position:absolute;inset:0;mix-blend-mode:screen;background:" +
-                "radial-gradient(ellipse 30% 42% at 10% -8%,rgba(255,250,225,.55),transparent 70%)," +
-                "radial-gradient(ellipse 30% 42% at 90% -8%,rgba(255,250,225,.55),transparent 70%)," +
-                "radial-gradient(ellipse 70% 45% at 50% 60%,rgba(200,220,255,.16),transparent 75%)";
-        } else if (want === "dusk") {
-            a.style.cssText = "position:absolute;inset:0;mix-blend-mode:soft-light;background:linear-gradient(180deg,rgba(255,140,60,.7),rgba(255,120,80,.25) 40%,rgba(120,70,160,.45))";
-            b.style.cssText = "position:absolute;inset:0;mix-blend-mode:screen;background:radial-gradient(ellipse 80% 45% at 50% -10%,rgba(255,170,90,.32),transparent 70%)";
-        }
-        RB_LIGHT.el.style.display = (want === "day") ? "none" : "block";
+function rbLightRect(dm, x, y, w, h, band) {
+    if (RB_LIGHT.px < 0) {
+        var cv = document.createElement("canvas");
+        cv.width = cv.height = 1;
+        var c = cv.getContext("2d"); c.fillStyle = "#fff"; c.fillRect(0, 0, 1, 1);
+        RB_LIGHT.px = rbSpriteFromCanvas(cv, "rb_light_px");
     }
-    if (want !== "day") {
-        var r = cv.getBoundingClientRect(), s = RB_LIGHT.el.style;
-        s.left = r.left + "px"; s.top = r.top + "px"; s.width = r.width + "px"; s.height = r.height + "px";
+    var k = band[0];
+    _9s(dm, RB_LIGHT.px, 0, x + w / 2, y + h / 2, w, h, 0, (k[2] << 16) | (k[1] << 8) | k[0], band[1]);
+}
+/* In the field picture (room units): stands above y 66, top sideline 66-126, grass 126-472, bottom sideline below 472. */
+function rbLightBands(dm) {
+    var L = RB_LIGHT_LOOK[RB_LIGHT.cur];
+    if (!L || dm._tb2 >= 6) return;                        // 6 and 7 are the practice fields
+    try {
+        rbLightRect(dm, -400, -400, 3400, 466, L.stands);
+        rbLightCones(dm, L);
+        rbLightRect(dm, -400, 66, 3400, 60, L.side);
+        rbLightRect(dm, -400, 472, 3400, 400, L.side);
+    } catch (err) {}
+}
+/* One glow, white with the fade baked in: widens downward in 4-unit steps like the pixel art, brightest at the top. */
+function rbLightCone(big) {
+    var key = big ? "coneB" : "coneS";
+    if (RB_LIGHT[key] !== undefined) return RB_LIGHT[key];
+    try {
+        var w = big ? 340 : 270, h = big ? 60 : 50, top = big ? 250 : 190;
+        var cv = document.createElement("canvas");
+        cv.width = w; cv.height = h;
+        var c = cv.getContext("2d");
+        for (var y = 0; y < h; y += 4) {
+            var t = y / h, ww = Math.round((top + (w - top) * t) / 4) * 4;
+            c.fillStyle = "rgba(255,255,255," + (0.42 * Math.pow(1 - t, 1.1)).toFixed(3) + ")";
+            c.fillRect((w - ww) / 2, y, ww, 4);
+            var core = Math.round(ww * 0.55 / 4) * 4;            // a brighter middle
+            c.fillStyle = "rgba(255,255,255," + (0.16 * Math.pow(1 - t, 1.6)).toFixed(3) + ")";
+            c.fillRect((w - core) / 2, y, core, 4);
+        }
+        return (RB_LIGHT[key] = rbSpriteFromCanvas(cv, "rb_light_" + key));
+    } catch (err) { return (RB_LIGHT[key] = -1); }
+}
+function rbLightCones(dm, L) {
+    if (!L.lights) return;
+    var k = L.lights[0], col = (k[2] << 16) | (k[1] << 8) | k[0];
+    for (var i = 0; i < RB_LIGHT_CONES.length; i++) {
+        var big = RB_LIGHT_CONES[i][1], spr = rbLightCone(big);
+        if (spr < 0) continue;
+        _9s(dm, spr, 0, RB_LIGHT_CONES[i][0], (big ? 58 : 46) / 2, 1, 1, 0, col, L.lights[1]);
     }
 }
+function rbLightOn(dm) { return !!RB_LIGHT_LOOK[RB_LIGHT.cur] && !(dm._tb2 >= 6); }
+function rbLightField(dm) {
+    var L = RB_LIGHT_LOOK[RB_LIGHT.cur];
+    if (!L || dm._tb2 >= 6) return;
+    try { rbLightRect(dm, -400, 126, 3400, 346, L.field); } catch (err) {}
+}
+function rbLightFrame(room) {}                             // (the old screen-wide tint is gone)
 
 /* ---------- The matchup screen extras, drawn by the game in its own button style ----------
    A wrench (both modes) opens the settings; in Exhibition, arrow buttons under each team name
@@ -2785,8 +2822,8 @@ function rbSetRows() {
     return [
         { k: "weather", t: "WEATHER", h: "Auto uses the home stadium's climate", v: set.weather,
           o: [["auto", "AUTO"], ["clear", "CLEAR"], ["rain", "RAIN"], ["snow", "SNOW"]] },
-        { k: "time", t: "TIME OF DAY", h: "Auto mixes in some dusk and night games", v: set.time,
-          o: [["auto", "AUTO"], ["day", "DAY"], ["dusk", "DUSK"], ["night", "NIGHT"]] },
+        { k: "time", t: "TIME OF DAY", h: "Auto mixes in evening and night games", v: set.time === "dusk" ? "evening" : set.time,
+          o: [["auto", "AUTO"], ["day", "DAY"], ["afternoon", "AFTERNOON"], ["evening", "EVENING"], ["night", "NIGHT"]] },
         { k: "qtr", t: "QUARTER LENGTH", h: "", v: qtr,
           o: [[-1, rbSetWord("ui_min1", "1 Min").toUpperCase()], [0, rbSetWord("ui_min2", "2 Mins").toUpperCase()], [1, rbSetWord("ui_min3", "3 Mins").toUpperCase()]] },
         { k: "diff", t: "DIFFICULTY", h: "How hard an even game is", v: diff,
@@ -110657,6 +110694,21 @@ function _sb2(_dm, _em) {
 							_Zr(global._4g1, 0.1, 0.1, 0.1);
 							_9s(_dm, 2, 0, 0, 0, 2, 2, 0, 16777215, 1);
 							_9s(_dm, 28, 0, 998, 64, 2, 2, 0, 16777215, 1);
+							if (rbLightOn(_dm)) {                 // [RB mod] evening / night: tint the stands and sidelines with the crowd shader off
+							_is();
+							rbLightBands(_dm);
+							_Yr(0);
+							_Zr(global.__r, 1, 0, 0);
+							_Zr(global._0s, 0, 1, 0);
+							_Zr(global._1s, 1, 0, 1);
+							_Zr(global._Sf1, 0, 1, 1);
+							_Zr(global._Xf1, 1, 1, 0);
+							_Zr(global._2s, _dm._ub2[_im(2, _dm._ub2)], _dm._ub2[_im(1, _dm._ub2)], _dm._ub2[_im(0, _dm._ub2)]);
+							_Zr(global._3s, _dm._vb2[_im(2, _dm._vb2)], _dm._vb2[_im(1, _dm._vb2)], _dm._vb2[_im(0, _dm._vb2)]);
+							_Zr(global._4s, _dm._wb2[_im(2, _dm._wb2)], _dm._wb2[_im(1, _dm._wb2)], _dm._wb2[_im(0, _dm._wb2)]);
+							_Zr(global.__f1, 0.9, 0.9, 0.9);
+							_Zr(global._4g1, 0.1, 0.1, 0.1);
+							}
 							var _0n = _dm._FD1;
 							if (yyfless(_T52(_Vo._G52[_im(0, _Vo._G52)]), 1300)) {
 									{
@@ -110704,7 +110756,7 @@ function _sb2(_dm, _em) {
 					{
 							_9s(_dm, 29, _dm._tb2, 100, 132, 2, 2, 0, rbEndzoneTint(_dm), 1);    // [RB mod] grass coloured endzones (was the team colour)
 							_9s(_dm, 29, _dm._tb2, 2302, 132, 2, 2, 0, rbEndzoneTint(_dm), 1);
-							try { rbDrawEndzones(_dm); rbDrawFieldShields(_dm); rbDrawFieldLogo(_dm); } catch (err) {}   // [RB mod] endzone designs, NFL shields, midfield logo
+							try { rbDrawEndzones(_dm); rbDrawFieldShields(_dm); rbDrawFieldLogo(_dm); rbLightField(_dm); } catch (err) {}   // [RB mod] endzone designs, NFL shields, midfield logo
 					}
 			}
 			;var _Eb2 = _dm._qA;
