@@ -2569,9 +2569,9 @@ function rbLightCone(big) {
         };
         for (var y = 0; y < h; y += 4) {
             var t = y / h, ww = Math.round((top + (w - top) * t) / 4) * 4;
-            soft((w - ww) / 2, ww, y, 0.55 * Math.pow(1 - t, 1.1));
+            soft((w - ww) / 2, ww, y, 0.8 * Math.pow(1 - t, 1.0));
             var core = Math.round(ww * 0.55 / 4) * 4;            // a brighter middle
-            soft((w - core) / 2, core, y, 0.2 * Math.pow(1 - t, 1.6));
+            soft((w - core) / 2, core, y, 0.4 * Math.pow(1 - t, 1.4));
         }
         return (RB_LIGHT[key] = rbSpriteFromCanvas(cv, "rb_light_" + key));
     } catch (err) { return (RB_LIGHT[key] = -1); }
