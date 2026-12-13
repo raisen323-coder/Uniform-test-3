@@ -2511,16 +2511,17 @@ function rbWeatherForce(dm) {
 }
 
 /* ---------- Time of day ----------
-   Day and Afternoon are the game's normal look. Evening and Night are graded inside the field picture
+   Day is the game's normal look. Afternoon uses the Night look. Evening and Night are graded inside the field picture
    itself, so they stay put when the camera zooms: the stands and both sidelines are tinted first (before
    the sideline crowd is drawn, so the people stay bright), then the grass gets a lighter grade once the
    endzones and field logos are on it. Night: dark navy stands and sidelines over a lit field. Evening:
    purple-red stands and sidelines over a warm, olive field. Players and the scorebug are never tinted. */
 var RB_LIGHT = { cur: "day", px: -1 };
 var RB_LIGHT_LOOK = {                  // band: [colour laid over it (r, g, b), strength 0-1]; lights: [colour, strength]
-    night:   { stands: [[8, 18, 48], 0.85],  side: [[25, 30, 60], 0.62],   field: [[70, 80, 105], 0.4],   lights: [[200, 210, 235], 0.5] },
+    night:   { stands: [[60, 75, 125], 0.5], side: [[25, 30, 60], 0.45],   field: [[70, 80, 105], 0.4],   lights: [[200, 210, 235], 0.5] },   // crowd lit by the stadium lights
     evening: { stands: [[40, 30, 90], 0.58], side: [[105, 40, 115], 0.5],  field: [[150, 95, 120], 0.45], lights: [[255, 214, 224], 0.5] }
 };
+RB_LIGHT_LOOK.afternoon = RB_LIGHT_LOOK.night;                // Afternoon looks like Night
 /* Stadium lights: hazy, stepped glows hanging down from the top of the stands, in pairs every stand
    section. [x along the field in room units, big (1) or small (0)]. */
 var RB_LIGHT_CONES = [[-160, 0], [170, 1], [500, 0], [830, 1], [1160, 0], [1490, 1], [1820, 0], [2150, 1], [2480, 0], [2810, 1]];
