@@ -2191,6 +2191,7 @@ function rbExStart() {
         _8n(0, 0, "Instances", 92);          // a fresh master; its save file name points at nothing, so it builds a new league
         g = rbExMaster();
         g._901 = 0; g._LF = 0; g._so = 0; g._to = 0; g._BM = false;
+        g._3Q = RB_SET.ex.diff; g._XP = RB_SET.ex.qtr;      // the exhibition difficulty and quarter length (wrench)
         rbExSetUser(g);
         g._1O = 0; g._8O = 0;
         g._gH = 3;                          // "about to play" - Play / Sim Game go straight to kick-off
@@ -2236,118 +2237,70 @@ function rbExRefresh() {
     rbExUi();
 }
 
-/* ---------- Exhibition overlay: arrows and YOU / CPU tags on the matchup screen ---------- */
+/* ---------- Exhibition: the matchup screen ----------
+   The team arrows and YOU / CPU tags are drawn by the game (see rbPreDraw); here the title says
+   "Exhibition" and the record line (always 0-0) is cleared, since the arrows and team code go there. */
+function rbExUi() {
+    try { if (_2a1(100377)) _Jm(null, null, 100377)._Vm = "Exhibition"; } catch (err) {}
+    try {
+        var l = _Qm(138);
+        for (var k in l) { if (l.hasOwnProperty(k) && l[k]._2N) l[k]._2N = ["", ""]; }
+    } catch (err) {}
+}
+
+/* ---------- Final whistle: the results card ---------- */
 function rbExCss() {
     if (document.getElementById("rb-ex-css")) return;
     var F = "'RBKanitBI','Arial Black',sans-serif", C = "'RBSairaC','Arial Narrow',sans-serif";
+    var P = "#rb-ex-final ";
     var css =
-        "#rb-ex{position:fixed;left:0;top:0;width:0;height:0;z-index:40;pointer-events:none}" +
-        "#rb-ex button{position:fixed;pointer-events:auto;cursor:pointer;border:0;padding:0;margin:0;-webkit-tap-highlight-color:transparent}" +
-        "#rb-ex .rb-ex-arrow{background:rgba(0,0,0,.28);border:2px solid #fff;border-radius:4px;box-shadow:0 2px 0 rgba(0,0,0,.45);transition:transform .1s,background .1s}" +
-        "#rb-ex .rb-ex-arrow:hover{background:rgba(255,255,255,.18)}" +
-        "#rb-ex .rb-ex-arrow:active{transform:translateY(2px);box-shadow:none}" +
-        "#rb-ex .rb-ex-arrow::after{content:'';position:absolute;left:50%;top:50%;border-style:solid;border-color:transparent;transform:translate(-50%,-50%)}" +
-        "#rb-ex .rb-ex-arrow.l::after{border-width:var(--a) calc(var(--a)*1.3) var(--a) 0;border-right-color:#fff;margin-left:-1px}" +
-        "#rb-ex .rb-ex-arrow.r::after{border-width:var(--a) 0 var(--a) calc(var(--a)*1.3);border-left-color:#fff;margin-left:1px}" +
-        "#rb-ex .rb-ex-chip{font-family:" + C + ";letter-spacing:.12em;color:#9fb0cc;background:rgba(6,10,20,.72);border:2px solid rgba(255,255,255,.35);border-radius:3px;transform:skewX(-10deg)}" +
-        "#rb-ex .rb-ex-chip span{display:inline-block;transform:skewX(10deg)}" +
-        "#rb-ex .rb-ex-chip:hover{color:#fff;border-color:#fff}" +
-        "#rb-ex .rb-ex-chip.you{color:#0a0f1a;background:#fff;border-color:#fff;box-shadow:0 0 12px rgba(255,255,255,.55);cursor:default}" +
-        "#rb-ex-final{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;background:rgba(3,6,14,.55);" +
-        "backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);opacity:0;transition:opacity .35s;color:#fff;font-family:" + C + "}" +
+        "#rb-ex-final{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;background:rgba(3,6,14,.6);" +
+        "backdrop-filter:blur(7px);-webkit-backdrop-filter:blur(7px);opacity:0;transition:opacity .35s;color:#fff;font-family:" + C + ";user-select:none;-webkit-user-select:none}" +
         "#rb-ex-final.show{opacity:1}" +
-        "#rb-ex-final .st{position:relative;width:960px;height:540px;flex:none;transform-origin:center center}" +
-        "#rb-ex-final .card{position:absolute;left:150px;top:110px;width:660px;height:320px;background:linear-gradient(160deg,rgba(12,18,32,.96),rgba(6,9,18,.96));" +
-        "border:2px solid rgba(255,255,255,.12);box-shadow:0 20px 50px rgba(0,0,0,.6);transform:skewX(-6deg)}" +
-        "#rb-ex-final .in{position:absolute;inset:0;transform:skewX(6deg)}" +
-        "#rb-ex-final .kick{position:absolute;left:0;right:0;top:22px;text-align:center;font-size:14px;letter-spacing:5px;color:#9fb0cc}" +
-        "#rb-ex-final .side{position:absolute;top:50px;width:250px;text-align:center}" +
-        "#rb-ex-final .side.a{left:30px}#rb-ex-final .side.b{right:30px}" +
-        "#rb-ex-final .side img{width:84px;height:84px;object-fit:contain;filter:drop-shadow(0 4px 10px rgba(0,0,0,.6))}" +
-        "#rb-ex-final .side .nm{font-family:" + F + ";font-size:22px;line-height:1.1;margin-top:6px;white-space:nowrap}" +
-        "#rb-ex-final .side .ct{font-size:12px;letter-spacing:3px;color:#9fb0cc}" +
-        "#rb-ex-final .side .you{display:inline-block;margin-top:6px;padding:1px 8px;font-size:11px;letter-spacing:2px;background:#fff;color:#0a0f1a;transform:skewX(-10deg)}" +
-        "#rb-ex-final .score{position:absolute;left:0;right:0;top:80px;text-align:center;font-family:" + F + ";font-size:64px;letter-spacing:2px;text-shadow:0 4px 14px rgba(0,0,0,.6)}" +
-        "#rb-ex-final .score i{font-style:normal;color:#5d6880;font-size:40px;vertical-align:12px;margin:0 14px}" +
-        "#rb-ex-final .score .lo{color:#8892a8}" +
-        "#rb-ex-final .res{position:absolute;left:0;right:0;top:174px;text-align:center;font-size:15px;letter-spacing:4px;color:#ffd34d}" +
-        "#rb-ex-final .btns{position:absolute;left:0;right:0;bottom:30px;display:flex;justify-content:center;gap:18px}" +
-        "#rb-ex-final .btns button{font-family:" + F + ";font-size:18px;color:#0a0f1a;background:#fff;border:0;padding:10px 26px;cursor:pointer;transform:skewX(-10deg);box-shadow:0 6px 18px rgba(0,0,0,.45)}" +
-        "#rb-ex-final .btns button span{display:inline-block;transform:skewX(10deg)}" +
-        "#rb-ex-final .btns button.alt{background:rgba(255,255,255,.08);color:#fff;border:2px solid rgba(255,255,255,.45)}" +
-        "#rb-ex-final .btns button:hover{filter:brightness(1.1);transform:skewX(-10deg) translateY(-2px)}";
+        P + ".st{position:relative;width:960px;height:540px;flex:none;transform-origin:center center}" +
+        P + ".tag{position:absolute;left:50%;top:86px;z-index:2;transform:translateX(-50%) skewX(-12deg);background:#0b1222;border:1px solid rgba(255,255,255,.2);" +
+        "padding:6px 24px;font-size:14px;letter-spacing:6px;color:#cfd8e8;white-space:nowrap}" +
+        P + ".tag span{display:inline-block;transform:skewX(12deg)}" +
+        P + ".card{position:absolute;left:120px;top:104px;width:720px;height:300px;overflow:hidden;border:1px solid rgba(255,255,255,.14);" +
+        "box-shadow:0 26px 60px rgba(0,0,0,.65);transform:skewX(-6deg) translateY(14px) scale(.97);transition:transform .5s cubic-bezier(.2,.9,.3,1.15)}" +
+        "#rb-ex-final.show .card{transform:skewX(-6deg)}" +
+        P + ".half{position:absolute;top:0;bottom:0;width:50%;transition:filter .6s .3s}" +
+        P + ".half.a{left:0;background:linear-gradient(135deg,var(--p) 0%,var(--d) 100%)}" +
+        P + ".half.b{right:0;background:linear-gradient(225deg,var(--p) 0%,var(--d) 100%)}" +
+        P + ".half::after{content:'';position:absolute;inset:0;background:repeating-linear-gradient(115deg,rgba(255,255,255,.07) 0 2px,transparent 2px 18px)}" +
+        P + ".half.lo{filter:saturate(.35) brightness(.6)}" +
+        P + ".mid{position:absolute;left:50%;top:-10px;bottom:-10px;width:236px;margin-left:-118px;background:linear-gradient(180deg,rgba(6,9,18,.94),rgba(6,9,18,.84));" +
+        "border-left:2px solid rgba(255,255,255,.16);border-right:2px solid rgba(255,255,255,.16)}" +
+        P + ".in{position:absolute;inset:0;transform:skewX(6deg)}" +
+        P + ".side{position:absolute;top:30px;width:236px;text-align:center}" +
+        P + ".side.a{left:4px}" + P + ".side.b{right:4px}" +
+        P + ".side img{width:116px;height:116px;object-fit:contain;filter:drop-shadow(0 6px 12px rgba(0,0,0,.55))}" +
+        P + ".side .ph{width:116px;height:116px;margin:0 auto;display:flex;align-items:center;justify-content:center;font-family:" + F + ";font-size:40px;opacity:.9}" +
+        P + ".side .nm{font-family:" + F + ";font-size:30px;line-height:1;margin-top:10px;text-shadow:0 3px 10px rgba(0,0,0,.45);white-space:nowrap}" +
+        P + ".side .ct{font-size:13px;letter-spacing:4px;color:rgba(255,255,255,.78);margin-top:5px}" +
+        P + ".side .you{display:inline-block;margin-top:10px;padding:2px 12px;font-size:11px;letter-spacing:3px;background:#fff;color:#0a0f1a;transform:skewX(-10deg)}" +
+        P + ".fin{position:absolute;left:0;right:0;top:44px;text-align:center;font-size:13px;letter-spacing:7px;color:#9fb0cc}" +
+        P + ".score{position:absolute;left:0;right:0;top:76px;text-align:center;font-family:" + F + ";font-size:78px;line-height:1;white-space:nowrap}" +
+        P + ".score b{font-weight:normal;display:inline-block;min-width:78px}" +
+        P + ".score b.lo{color:#6f7a90}" +
+        P + ".score i{font-style:normal;font-size:34px;color:#4b556b;vertical-align:18px;margin:0 4px}" +
+        P + ".res{position:absolute;left:50%;top:196px;transform:translateX(-50%) skewX(-10deg) scale(.6);opacity:0;padding:7px 20px;font-family:" + F + ";" +
+        "font-size:19px;white-space:nowrap;transition:transform .35s .75s cubic-bezier(.2,.9,.3,1.4),opacity .25s .75s}" +
+        "#rb-ex-final.show .res{transform:translateX(-50%) skewX(-10deg);opacity:1}" +
+        P + ".res span{display:inline-block;transform:skewX(10deg)}" +
+        P + ".res.win{background:#ffd34d;color:#2a1d00;box-shadow:0 0 22px rgba(255,211,77,.45)}" +
+        P + ".res.lose{background:#3a4458;color:#dfe6f3}" + P + ".res.tie{background:#cfd8e8;color:#0a0f1a}" +
+        P + ".btns{position:absolute;left:0;right:0;top:432px;display:flex;justify-content:center;gap:18px}" +
+        P + ".btns button{font-family:" + F + ";font-size:18px;color:#0a0f1a;background:#fff;border:0;padding:11px 30px;cursor:pointer;transform:skewX(-10deg);" +
+        "box-shadow:0 6px 18px rgba(0,0,0,.45);transition:transform .12s,filter .12s}" +
+        P + ".btns button span{display:inline-block;transform:skewX(10deg)}" +
+        P + ".btns button.alt{background:rgba(255,255,255,.08);color:#fff;border:2px solid rgba(255,255,255,.5)}" +
+        P + ".btns button:hover{filter:brightness(1.1);transform:skewX(-10deg) translateY(-2px)}";
     var st = document.createElement("style");
     st.id = "rb-ex-css";
     st.textContent = css;
     document.head.appendChild(st);
 }
-function rbExBuildUi() {
-    if (RB_EX.ui) return RB_EX.ui;
-    rbExCss();
-    var el = document.createElement("div");
-    el.id = "rb-ex";
-    el.innerHTML = '<button class="rb-ex-arrow l" data-s="0" data-d="-1" title="Previous team"></button>' +
-                   '<button class="rb-ex-arrow r" data-s="0" data-d="1" title="Next team"></button>' +
-                   '<button class="rb-ex-arrow l" data-s="1" data-d="-1" title="Previous team"></button>' +
-                   '<button class="rb-ex-arrow r" data-s="1" data-d="1" title="Next team"></button>' +
-                   '<button class="rb-ex-chip" data-s="0"><span></span></button>' +
-                   '<button class="rb-ex-chip" data-s="1"><span></span></button>';
-    document.body.appendChild(el);
-    var bs = el.querySelectorAll("button");
-    for (var i = 0; i < bs.length; i++) {
-        bs[i].addEventListener("click", function (ev) {
-            ev.preventDefault(); ev.stopPropagation();
-            var s = +this.getAttribute("data-s");
-            if (this.classList.contains("rb-ex-arrow")) rbExPick(s, +this.getAttribute("data-d"));
-            else rbExSwap(s);
-        });
-        ["pointerdown", "pointerup", "mousedown", "mouseup", "touchstart", "touchend"].forEach(function (t) {
-            bs[i].addEventListener(t, function (ev) { ev.stopPropagation(); });
-        });
-    }
-    RB_EX.ui = el;
-    return el;
-}
-/* Place the overlay on the game canvas (the matchup room is 480 x 270). */
-function rbExPlace() {
-    var el = RB_EX.ui, cv = document.getElementById("canvas");
-    if (!el || !cv) return;
-    var r = cv.getBoundingClientRect(), k = r.width / 480, ky = r.height / 270;
-    var bs = el.querySelectorAll("button");
-    function put(b, x, y, w, h) {
-        b.style.left = (r.left + (x - w / 2) * k) + "px"; b.style.top = (r.top + (y - h / 2) * ky) + "px";
-        b.style.width = (w * k) + "px"; b.style.height = (h * ky) + "px";
-    }
-    var A = 16, ay = 172;                                     // arrows either side of the team names
-    put(bs[0], 14, ay, A, A); put(bs[1], 210, ay, A, A);
-    put(bs[2], 270, ay, A, A); put(bs[3], 466, ay, A, A);
-    for (var i = 0; i < 4; i++) bs[i].style.setProperty("--a", Math.max(3, 4 * k) + "px");
-    put(bs[4], 112, 42, 46, 15); put(bs[5], 362, 42, 46, 15);  // YOU / CPU above each player
-    bs[4].style.fontSize = bs[5].style.fontSize = Math.max(9, 9 * k) + "px";
-}
-function rbExUi() {
-    if (RB_EX.on && !RB_EX.raf) {
-        RB_EX.raf = true;
-        (function loop() {
-            var show = RB_EX.on && rbExRoom() === 21 && !RB_EX.done;
-            if (RB_EX.ui) RB_EX.ui.style.display = show ? "block" : "none";
-            if (show) rbExPlace();
-            requestAnimationFrame(loop);
-        })();
-    }
-    try { if (_2a1(100377)) _Jm(null, null, 100377)._Vm = "Exhibition"; } catch (err) {}
-    var el = rbExBuildUi();
-    var chips = el.querySelectorAll(".rb-ex-chip");
-    for (var i = 0; i < 2; i++) {
-        var you = i === RB_EX.you;
-        chips[i].classList.toggle("you", you);
-        chips[i].querySelector("span").textContent = you ? "YOU" : "CPU";
-        chips[i].title = you ? "You play as this team" : "Tap to play as this team";
-    }
-    rbExPlace();
-}
-
-/* ---------- Final whistle ---------- */
 function rbExScores() {
     var c = (typeof RB_SB !== "undefined") ? RB_SB.ctrl : null;
     if (!(c && c._fE1 && c._fE1.length >= 2)) {
@@ -2358,10 +2311,14 @@ function rbExScores() {
     }
     return c ? [Math.round(+c._fE1[0] || 0), Math.round(+c._fE1[1] || 0)] : null;
 }
+function rbExMix(hex, to, t) {
+    var a = parseInt(String(hex).replace("#", ""), 16), b = parseInt(String(to).replace("#", ""), 16);
+    var r = Math.round(((a >> 16) & 255) * (1 - t) + ((b >> 16) & 255) * t), g = Math.round(((a >> 8) & 255) * (1 - t) + ((b >> 8) & 255) * t), bl = Math.round((a & 255) * (1 - t) + (b & 255) * t);
+    return "#" + ((1 << 24) | (r << 16) | (g << 8) | bl).toString(16).slice(1);
+}
 function rbExFinish() {
     if (RB_EX.done) return;
     RB_EX.done = true;
-    rbExUi();
     var sc = rbExScores() || [0, 0];
     rbExCss();
     var el = RB_EX.fin;
@@ -2374,25 +2331,36 @@ function rbExFinish() {
         });
     }
     var urls = (typeof RB_SB_LOGO_URLS !== "undefined") ? RB_SB_LOGO_URLS : {};
+    var w = sc[0] === sc[1] ? -1 : (sc[0] > sc[1] ? 0 : 1);
+    function half(i) {
+        var c = rbCol(RB_EX.teams[i]);
+        return '<div class="half ' + (i ? "b" : "a") + (w >= 0 && w !== i ? " lo" : "") + '" style="--p:' + c.p + ";--d:" + rbExMix(c.p, "#05070c", 0.62) + '"></div>';
+    }
     function side(i) {
-        var uid = RB_EX.teams[i], n = rbExTeamName(uid);
-        return '<div class="side ' + (i ? "b" : "a") + '">' + (urls[uid] ? '<img src="' + urls[uid] + '" alt="">' : "") +
+        var uid = RB_EX.teams[i], n = rbExTeamName(uid), c = rbCol(uid);
+        return '<div class="side ' + (i ? "b" : "a") + '">' +
+               (urls[uid] ? '<img src="' + urls[uid] + '" alt="" onerror="this.outerHTML=\'<div class=ph>' + (c.tla || "") + '</div>\'">' : '<div class="ph">' + (c.tla || "") + "</div>") +
                '<div class="nm">' + (n.nick || n.city).toUpperCase() + '</div><div class="ct">' + n.city.toUpperCase() + "</div>" +
                (i === RB_EX.you ? '<span class="you">YOU</span>' : "") + "</div>";
     }
-    var w = sc[0] === sc[1] ? -1 : (sc[0] > sc[1] ? 0 : 1), res;
-    if (w < 0) res = "IT'S A TIE";
-    else res = (w === RB_EX.you ? "YOU WIN" : "YOU LOSE") + " · " + (rbExTeamName(RB_EX.teams[w]).nick || rbExTeamName(RB_EX.teams[w]).city).toUpperCase() + " WIN";
-    el.innerHTML = '<div class="st"><div class="card"><div class="in"><div class="kick">EXHIBITION · FINAL</div>' + side(0) + side(1) +
-        '<div class="score"><span class="' + (w === 1 ? "lo" : "") + '">' + sc[0] + '</span><i>-</i><span class="' + (w === 0 ? "lo" : "") + '">' + sc[1] + "</span></div>" +
-        '<div class="res">' + res + '</div><div class="btns"><button class="again"><span>PLAY AGAIN</span></button>' +
-        '<button class="alt menu"><span>MAIN MENU</span></button></div></div></div></div>';
+    var res = w < 0 ? ["tie", "TIE GAME"] : (w === RB_EX.you ? ["win", "YOU WIN!"] : ["lose", "YOU LOSE"]);
+    el.innerHTML = '<div class="st"><div class="tag"><span>EXHIBITION</span></div>' +
+        '<div class="card">' + half(0) + half(1) + '<div class="mid"></div><div class="in">' + side(0) + side(1) +
+        '<div class="fin">FINAL</div><div class="score"><b class="' + (w === 1 ? "lo" : "") + '">0</b><i>-</i><b class="' + (w === 0 ? "lo" : "") + '">0</b></div>' +
+        '<div class="res ' + res[0] + '"><span>' + res[1] + "</span></div></div></div>" +
+        '<div class="btns"><button class="again"><span>PLAY AGAIN</span></button><button class="alt menu"><span>MAIN MENU</span></button></div></div>';
     el.querySelector(".again").addEventListener("click", rbExAgain);
     el.querySelector(".menu").addEventListener("click", rbExQuit);
     var fit = function () { var s = Math.min(window.innerWidth / 960, window.innerHeight / 540); var st = el.querySelector(".st"); if (st) st.style.transform = "scale(" + s + ")"; };
     fit(); window.addEventListener("resize", fit);
     el.style.display = "flex";
     requestAnimationFrame(function () { el.classList.add("show"); });
+    var bs = el.querySelectorAll(".score b"), t0 = Date.now();      // the scores count up
+    (function tick() {
+        var k = Math.min(1, (Date.now() - t0 - 250) / 650);
+        if (k > 0) { var e = 1 - Math.pow(1 - k, 3); bs[0].textContent = Math.round(sc[0] * e); bs[1].textContent = Math.round(sc[1] * e); }
+        if (k < 1) requestAnimationFrame(tick);
+    })();
 }
 /* Another game: reload straight back to the matchup screen with the same teams (a reload resets
    the screen setup the game used during the match), where the teams can be changed again. */
@@ -2453,6 +2421,515 @@ function rbExResume() {
                 return;
             }
             return go.apply(this, arguments);
+        };
+    }
+})();
+
+/* ---------- Game settings: weather, time of day, quarter length, difficulty, realism ----------
+   Opened with the wrench on the matchup screen, in Exhibition and in Dynasty. Weather, time of day
+   and realism are kept per mode in the browser (under the mod's own key, never in a game save).
+   In Dynasty, difficulty and quarter length are the save's own settings (the same ones the game's
+   settings screen changes); in Exhibition they're the mod's own, used for every exhibition. */
+var RB_SET_KEY = "rb_mod_settings";
+var RB_SET = {
+    ex: { weather: "auto", time: "auto", realism: false, diff: 2, qtr: 0 },
+    dy: { weather: "auto", time: "auto", realism: false }
+};
+(function () {
+    try {
+        var s = JSON.parse(localStorage.getItem(RB_SET_KEY) || "null");
+        if (s) for (var m in RB_SET) { if (s[m]) for (var k in RB_SET[m]) { if (s[m][k] !== undefined) RB_SET[m][k] = s[m][k]; } }
+    } catch (err) {}
+})();
+function rbSetSave() { try { localStorage.setItem(RB_SET_KEY, JSON.stringify(RB_SET)); } catch (err) {} }
+function rbSetCur() { return RB_SET[RB_EX.on ? "ex" : "dy"]; }
+function rbClamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+
+/* ---------- Realism ----------
+   With Realism on, the matchup moves the game's difficulty up or down from the one you picked
+   (which stays what an even game plays like): a stronger opponent plays you harder, a weaker one
+   easier, road games are harder and home games easier. In Dynasty a big fan base and a strong
+   record make every opponent raise their game. CPU teams also manage the clock in the 4th quarter:
+   long, clock-eating drives with the lead, quick ones when behind. The change only lasts for the
+   game: saves always keep the difficulty you chose. */
+var RB_REAL = { on: false, b3Q: 0, bQ41: 0 };
+function rbRealPower(t) { return (+_5n(t, "offense") || 0) + (+_5n(t, "defense") || 0); }
+function rbRealCalc(g) {
+    var A = g._My[0], B = g._My[1];
+    var mine = (_5n(B, "uid") == g._Er) ? B : A, opp = (mine === A) ? B : A, home = (mine === B);
+    var gap = rbRealPower(opp) - rbRealPower(mine), p = gap * 0.25, why = [];
+    if (gap >= 2) why.push("stronger opponent"); else if (gap <= -2) why.push("weaker opponent");
+    p += home ? -0.5 : 0.5;
+    why.push(home ? "home crowd" : "road game");
+    if (!RB_EX.on) {
+        var fans = +g._nO || 0, w = +_5n(mine, "wins") || 0, l = +_5n(mine, "losses") || 0;
+        if (fans >= 70) { p += 0.5; why.push("big-name team"); }
+        else if (fans < 25) p -= 0.25;
+        if (w + l >= 4 && w >= 2 * l + 2) { p += 0.75; why.push("everyone's up for you"); }
+    }
+    return { steps: rbClamp(Math.round(p), -2, 2), why: why };
+}
+/* The difficulty a game will be played at, as [3Q, Q41] (Q41 only matters for Dynamic). */
+function rbRealTarget(g) {
+    var r = rbRealCalc(g), q = g._3Q, d = g._Q41;
+    if (q >= 1) q = rbClamp(q + r.steps, 1, 4); else d = rbClamp(d - 2 * r.steps, -5, 10);
+    return { q: q, d: d, steps: r.steps, why: r.why };
+}
+function rbDiffName(g, q, d) {
+    var n = "";
+    try { n = String(_Wm(g, g, "ui_Difficulty" + q)); } catch (err) {}
+    if (!n) n = ["Dynamic", "Easy", "Medium", "Hard", "Extreme"][q] || "";
+    if (q === 0) n += " " + (16 - (5 + d));
+    return n;
+}
+function rbRealApply() {
+    var g = rbExMaster();
+    if (!g || RB_REAL.on || g._LF || !rbSetCur().realism) return;
+    try {
+        var t = rbRealTarget(g);
+        RB_REAL = { on: true, b3Q: g._3Q, bQ41: g._Q41 };
+        g._3Q = t.q; g._Q41 = t.d;
+        console.log("[RB mod] realism: " + rbDiffName(g, t.q, t.d) + " (" + t.why.join(", ") + ")");
+    } catch (err) { RB_REAL.on = false; }
+}
+function rbRealRestore() {
+    if (!RB_REAL.on) return;
+    var g = rbExMaster();
+    if (g) { g._3Q = RB_REAL.b3Q; g._Q41 = RB_REAL.bQ41; }
+    RB_REAL.on = false;
+}
+
+/* ---------- Weather (the game's own rain and snow) ---------- */
+function rbWeatherForce(dm) {
+    var w = rbSetCur().weather;
+    if (!w || w === "auto") return false;
+    try { if (_Jm(dm, dm, 92)._LF) return false; } catch (err) {}
+    if (w === "clear") { _wz(dm); return true; }
+    dm._jI = (w === "snow") ? 2 : 1;
+    if (w === "snow") dm._nu1 = 0;
+    return true;
+}
+
+/* ---------- Time of day: lighting laid over the field during a game ---------- */
+var RB_LIGHT = { el: null, cur: "day", shown: "" };
+function rbLightPick() {
+    var t = rbSetCur().time || "auto", g = rbExMaster();
+    if (g && g._LF) t = "day";
+    if (t === "auto") { var r = Math.random(); t = r < 0.55 ? "day" : (r < 0.75 ? "dusk" : "night"); }
+    RB_LIGHT.cur = t;
+}
+function rbLightFrame(room) {
+    var cv = document.getElementById("canvas");
+    if (!cv) return;
+    var want = (room === 17) ? RB_LIGHT.cur : "day";
+    if (want !== RB_LIGHT.shown) {
+        RB_LIGHT.shown = want;
+        cv.style.filter = want === "night" ? "brightness(.66) contrast(1.12) saturate(.88)" :
+                          want === "dusk" ? "brightness(.93) saturate(1.12) sepia(.14)" : "";
+        if (!RB_LIGHT.el) {
+            var el = RB_LIGHT.el = document.createElement("div");
+            el.id = "rb-light";
+            el.style.cssText = "position:fixed;pointer-events:none;z-index:10;display:none";
+            el.innerHTML = '<i style="position:absolute;inset:0"></i><i style="position:absolute;inset:0;mix-blend-mode:screen"></i>';
+            document.body.appendChild(el);
+        }
+        var a = RB_LIGHT.el.children[0], b = RB_LIGHT.el.children[1];
+        if (want === "night") {
+            a.style.cssText = "position:absolute;inset:0;mix-blend-mode:multiply;background:linear-gradient(180deg,rgba(40,52,120,.75),rgba(95,110,180,.42) 45%,rgba(40,52,120,.7))";
+            b.style.cssText = "position:absolute;inset:0;mix-blend-mode:screen;background:" +
+                "radial-gradient(ellipse 30% 42% at 10% -8%,rgba(255,250,225,.55),transparent 70%)," +
+                "radial-gradient(ellipse 30% 42% at 90% -8%,rgba(255,250,225,.55),transparent 70%)," +
+                "radial-gradient(ellipse 70% 45% at 50% 60%,rgba(200,220,255,.16),transparent 75%)";
+        } else if (want === "dusk") {
+            a.style.cssText = "position:absolute;inset:0;mix-blend-mode:soft-light;background:linear-gradient(180deg,rgba(255,140,60,.7),rgba(255,120,80,.25) 40%,rgba(120,70,160,.45))";
+            b.style.cssText = "position:absolute;inset:0;mix-blend-mode:screen;background:radial-gradient(ellipse 80% 45% at 50% -10%,rgba(255,170,90,.32),transparent 70%)";
+        }
+        RB_LIGHT.el.style.display = (want === "day") ? "none" : "block";
+    }
+    if (want !== "day") {
+        var r = cv.getBoundingClientRect(), s = RB_LIGHT.el.style;
+        s.left = r.left + "px"; s.top = r.top + "px"; s.width = r.width + "px"; s.height = r.height + "px";
+    }
+}
+
+/* ---------- The matchup screen extras, drawn by the game in its own button style ----------
+   A wrench (both modes) opens the settings; in Exhibition, arrow buttons under each team name
+   change the team and a YOU / CPU tag over each player picks your side. They're drawn inside the
+   matchup screen's own draw (white 2px frame over the UI blue, dark drop shadow, the game font);
+   invisible page buttons on top catch the taps. All positions are in the 480 x 270 screen. */
+var RB_UI = { spr: {}, hit: null, press: "", open: false };
+var RB_UI_SPOTS = {                     // id: [x, y, w, h] of the button face
+    set: [8, 8, 24, 24],
+    a0l: [81, 184, 15, 15], a0r: [134, 184, 15, 15],
+    a1l: [331, 184, 15, 15], a1r: [384, 184, 15, 15],
+    t0: [96, 30, 38, 13], t1: [346, 30, 38, 13]
+};
+function rbUiBlue() { var c = global._rn | 0; return "rgb(" + (c & 255) + "," + ((c >> 8) & 255) + "," + ((c >> 16) & 255) + ")"; }
+/* A button in the game's style: (w + 2) x (h + 2) pixels, face at (2, 0) over its shadow at (0, 2);
+   pressed, the face sits on the shadow. fill: inside colour ("" = UI blue, "#fff" = solid white). */
+function rbUiButton(w, h, pressed, fill) {
+    var key = "b" + w + "x" + h + (pressed ? "p" : "") + (fill || "");
+    if (RB_UI.spr[key] !== undefined) return RB_UI.spr[key];
+    try {
+        var cv = document.createElement("canvas");
+        cv.width = w + 2; cv.height = h + 2;
+        var c = cv.getContext("2d");
+        var rr = function (x, y, ww, hh, col) { c.fillStyle = col; c.fillRect(x + 1, y, ww - 2, hh); c.fillRect(x, y + 1, ww, hh - 2); };
+        if (!pressed) rr(0, 2, w, h, "#363636");
+        var fx = pressed ? 0 : 2, fy = pressed ? 2 : 0;
+        rr(fx, fy, w, h, "#ffffff");
+        if (fill !== "#fff") {
+            c.fillStyle = fill || rbUiBlue();
+            c.fillRect(fx + 2, fy + 2, w - 4, h - 4);
+            c.fillStyle = "#ffffff";
+            c.fillRect(fx + 2, fy + 2, 1, 1); c.fillRect(fx + w - 3, fy + 2, 1, 1);
+            c.fillRect(fx + 2, fy + h - 3, 1, 1); c.fillRect(fx + w - 3, fy + h - 3, 1, 1);
+        }
+        return (RB_UI.spr[key] = rbSpriteFromCanvas(cv, "rb_" + key));
+    } catch (err) { return (RB_UI.spr[key] = -1); }
+}
+/* White pixel icons: drawn smooth, then snapped to whole pixels so they match the pixel art. */
+function rbUiIcon(name) {
+    if (RB_UI.spr[name] !== undefined) return RB_UI.spr[name];
+    try {
+        var n = name === "wrench" ? 14 : 9, cv = document.createElement("canvas");
+        cv.width = n; cv.height = n;
+        var c = cv.getContext("2d");
+        c.fillStyle = c.strokeStyle = "#fff";
+        if (name === "wrench") {
+            c.lineCap = "round"; c.lineWidth = 3.2;
+            c.beginPath(); c.moveTo(2.4, 11.6); c.lineTo(8.2, 5.8); c.stroke();
+            c.beginPath(); c.arc(9.4, 4.6, 3.9, 0, Math.PI * 2); c.fill();
+            c.save(); c.translate(10.6, 3.4); c.rotate(-Math.PI / 4);
+            c.globalCompositeOperation = "destination-out"; c.fillRect(-1.3, -4, 2.6, 4.4); c.restore();
+        } else {
+            var l = name === "left";
+            c.beginPath();
+            if (l) { c.moveTo(6.5, 0.5); c.lineTo(1.5, 4.5); c.lineTo(6.5, 8.5); }
+            else { c.moveTo(2.5, 0.5); c.lineTo(7.5, 4.5); c.lineTo(2.5, 8.5); }
+            c.closePath(); c.fill();
+        }
+        var img = c.getImageData(0, 0, n, n), d = img.data;
+        for (var i = 3; i < d.length; i += 4) { var on = d[i] >= 110; d[i - 3] = d[i - 2] = d[i - 1] = 255; d[i] = on ? 255 : 0; }
+        c.putImageData(img, 0, 0);
+        return (RB_UI.spr[name] = rbSpriteFromCanvas(cv, "rb_icon_" + name));
+    } catch (err) { return (RB_UI.spr[name] = -1); }
+}
+/* Draw one button at its spot; returns how far the face moved (pressed: 2px down-left). */
+function rbUiDrawBtn(dm, id, fill) {
+    var s = RB_UI_SPOTS[id], down = RB_UI.press === id;
+    var spr = rbUiButton(s[2], s[3], down, fill);
+    if (spr >= 0) _9s(dm, spr, 0, s[0] - 2 + (s[2] + 2) / 2, s[1] + (s[3] + 2) / 2, 1, 1, 0, 16777215, 1);
+    return down ? -2 : 0;
+}
+function rbUiText(dm, em, x, y, str, col, align) {
+    _Os(global._Ps); _do(align); _tt(1); _Vs(col);
+    _gt(dm, em, x, y, str);
+    _Vs(16777215);
+}
+function rbUiIconAt(dm, name, x, y) { var sp = rbUiIcon(name); if (sp >= 0) _9s(dm, sp, 0, x, y, 1, 1, 0, 16777215, 1); }
+/* Called at the end of the matchup screen's own draw. */
+function rbPreDraw(dm, em) {
+    try {
+        var g = rbExMaster(), set = rbSetCur();
+        var o = rbUiDrawBtn(dm, "set"), s = RB_UI_SPOTS.set;
+        rbUiIconAt(dm, "wrench", s[0] + s[2] / 2 + o, s[1] + s[3] / 2 - o);
+        if (set.realism && g && g._My && g._My.length > 1) {
+            var t = rbRealTarget(g), col = t.steps > 0 ? 5100543 : (t.steps < 0 ? 10354576 : 16777215);   // gold, green, white
+            rbUiText(dm, em, 38, 14, "REALISM", 16766880, 0);
+            rbUiText(dm, em, 38, 25, rbDiffName(g, t.q, t.d).toUpperCase(), col, 0);
+        }
+        if (RB_EX.on && !RB_EX.done) {
+            var C = [115.2, 364.8];
+            for (var i = 0; i < 2; i++) {
+                var you = i === RB_EX.you, tid = "t" + i, ts = RB_UI_SPOTS[tid];
+                var to = rbUiDrawBtn(dm, tid, you ? "#fff" : "");
+                rbUiText(dm, em, ts[0] + ts[2] / 2 + to, ts[1] + ts[3] / 2 - to + 0.5, you ? "YOU" : "CPU", you ? global._rn : 16777215, 1);
+                var L = "a" + i + "l", R = "a" + i + "r", ls = RB_UI_SPOTS[L], rs = RB_UI_SPOTS[R];
+                var lo = rbUiDrawBtn(dm, L), ro = rbUiDrawBtn(dm, R);
+                rbUiIconAt(dm, "left", ls[0] + ls[2] / 2 + lo, ls[1] + ls[3] / 2 - lo);
+                rbUiIconAt(dm, "right", rs[0] + rs[2] / 2 + ro, rs[1] + rs[3] / 2 - ro);
+                var c = (typeof rbCol === "function") ? rbCol(RB_EX.teams[i]) : null;
+                rbUiText(dm, em, C[i], 191.5, (c && c.tla) || "", 16777215, 1);
+            }
+        }
+        _Os(global._Ps); _do(0); _tt(1);          // leave the text settings as the screen's own draw left them
+    } catch (err) {}
+}
+/* Invisible tap targets over those buttons. */
+function rbUiHits() {
+    if (RB_UI.hit) return RB_UI.hit;
+    var el = document.createElement("div");
+    el.id = "rb-hit";
+    el.style.cssText = "position:fixed;left:0;top:0;width:0;height:0;z-index:40;display:none";
+    for (var id in RB_UI_SPOTS) {
+        var b = document.createElement("button");
+        b.setAttribute("data-id", id);
+        b.title = id === "set" ? "Game settings" : (id.charAt(0) === "t" ? "Pick the team you play as" : "Change team");
+        b.style.cssText = "position:fixed;padding:0;margin:0;border:0;background:transparent;cursor:pointer;-webkit-tap-highlight-color:transparent;outline:none";
+        el.appendChild(b);
+    }
+    var bs = el.querySelectorAll("button");
+    for (var i = 0; i < bs.length; i++) {
+        (function (b) {
+            var id = b.getAttribute("data-id");
+            b.addEventListener("pointerdown", function (ev) { ev.preventDefault(); ev.stopPropagation(); RB_UI.press = id; });
+            b.addEventListener("pointerleave", function () { if (RB_UI.press === id) RB_UI.press = ""; });
+            b.addEventListener("pointerup", function (ev) {
+                ev.preventDefault(); ev.stopPropagation();
+                var was = RB_UI.press === id;
+                RB_UI.press = "";
+                if (was) rbUiAct(id);
+            });
+            ["mousedown", "mouseup", "touchstart", "touchend", "click"].forEach(function (t) {
+                b.addEventListener(t, function (ev) { ev.stopPropagation(); });
+            });
+        })(bs[i]);
+    }
+    document.body.appendChild(el);
+    return (RB_UI.hit = el);
+}
+function rbUiAct(id) {
+    try {
+        if (typeof _AB === "function" && _5n(rbExMaster()._uA, "op_soundfx")) _AB(5, 1, false);   // the game's button click
+    } catch (err) {}
+    if (id === "set") { rbSetOpen(); return; }
+    if (!RB_EX.on) return;
+    if (id === "t0" || id === "t1") { rbExSwap(+id.charAt(1)); return; }
+    rbExPick(+id.charAt(1), id.charAt(2) === "l" ? -1 : 1);
+}
+function rbUiPlace(show) {
+    var el = rbUiHits(), cv = document.getElementById("canvas");
+    el.style.display = show ? "block" : "none";
+    if (!show || !cv) return;
+    var r = cv.getBoundingClientRect(), k = r.width / 480, ky = r.height / 270;
+    var bs = el.children;
+    for (var i = 0; i < bs.length; i++) {
+        var id = bs[i].getAttribute("data-id"), s = RB_UI_SPOTS[id];
+        var on = id === "set" || (RB_EX.on && !RB_EX.done);
+        bs[i].style.display = on ? "block" : "none";
+        if (!on) continue;
+        var pad = 3;                                       // a little extra room for fingers
+        bs[i].style.left = (r.left + (s[0] - pad) * k) + "px";
+        bs[i].style.top = (r.top + (s[1] - pad) * ky) + "px";
+        bs[i].style.width = ((s[2] + 2 * pad) * k) + "px";
+        bs[i].style.height = ((s[3] + 2 + 2 * pad) * ky) + "px";
+    }
+}
+/* One loop for the page-side pieces: tap targets on the matchup screen, lighting in games. */
+(function () {
+    if (typeof window === "undefined") return;
+    var last = -2;
+    function frame() {
+        try {
+            var room = (typeof rbExRoom === "function") ? rbExRoom() : -1;
+            rbUiPlace(room === 21 && !RB_UI.open && !(RB_EX.on && RB_EX.done));
+            rbLightFrame(room);
+            if (room !== last) { if (room !== 21) RB_UI.press = ""; last = room; }
+        } catch (err) {}
+        requestAnimationFrame(frame);
+    }
+    window.addEventListener("load", function () { requestAnimationFrame(frame); });
+})();
+
+/* ---------- The settings panel ---------- */
+function rbSetCss() {
+    if (document.getElementById("rb-set-css")) return;
+    var F = "'RBKanitBI','Arial Black',sans-serif", C = "'RBSairaC','Arial Narrow',sans-serif";
+    var css =
+        "#rb-set{position:fixed;inset:0;z-index:70;display:none;align-items:center;justify-content:center;background:rgba(3,7,16,.62);" +
+        "backdrop-filter:blur(5px);-webkit-backdrop-filter:blur(5px);opacity:0;transition:opacity .2s;color:#fff;font-family:" + C + ";user-select:none;-webkit-user-select:none}" +
+        "#rb-set.show{opacity:1}" +
+        "#rb-set .st{position:relative;width:960px;height:540px;flex:none;transform-origin:center center}" +
+        "#rb-set .card{position:absolute;left:150px;top:20px;width:660px;height:500px;background:linear-gradient(165deg,#111a2e,#070b16 70%);" +
+        "border:1px solid rgba(255,255,255,.14);box-shadow:0 24px 60px rgba(0,0,0,.65);overflow:hidden;transform:translateY(10px);transition:transform .25s}" +
+        "#rb-set.show .card{transform:none}" +
+        "#rb-set .card::before{content:'';position:absolute;left:0;top:0;right:0;height:4px;background:linear-gradient(90deg,#1f5bff,#e1263c,#e9a40c)}" +
+        "#rb-set .hd{position:absolute;left:28px;right:28px;top:22px;height:40px;display:flex;align-items:center;gap:14px}" +
+        "#rb-set .hd b{font-family:" + F + ";font-weight:normal;font-size:28px;letter-spacing:.5px}" +
+        "#rb-set .hd .mode{padding:3px 12px;font-size:12px;letter-spacing:3px;background:#1f5bff;transform:skewX(-12deg)}" +
+        "#rb-set .hd .mode i{display:inline-block;font-style:normal;transform:skewX(12deg)}" +
+        "#rb-set .hd .x{margin-left:auto;width:34px;height:34px;border:2px solid rgba(255,255,255,.35);background:transparent;color:#fff;font-size:18px;cursor:pointer}" +
+        "#rb-set .hd .x:hover{border-color:#fff;background:rgba(255,255,255,.08)}" +
+        "#rb-set .rows{position:absolute;left:28px;right:28px;top:74px}" +
+        "#rb-set .row{display:flex;align-items:center;height:48px;border-bottom:1px solid rgba(255,255,255,.07)}" +
+        "#rb-set .row label{width:190px;flex:none;font-size:15px;letter-spacing:3px;color:#dfe6f3}" +
+        "#rb-set .row label small{display:block;font-size:11px;letter-spacing:.5px;color:#7f8ba2;margin-top:1px}" +
+        "#rb-set .seg{display:flex;gap:6px;flex:1}" +
+        "#rb-set .seg button{flex:1;height:32px;border:0;padding:0 4px;cursor:pointer;font-family:" + C + ";font-size:14px;letter-spacing:1.5px;color:#c6cfdd;" +
+        "background:rgba(255,255,255,.07);transform:skewX(-10deg);transition:background .12s,color .12s}" +
+        "#rb-set .seg button span{display:inline-block;transform:skewX(10deg);white-space:nowrap}" +
+        "#rb-set .seg button:hover{background:rgba(255,255,255,.16);color:#fff}" +
+        "#rb-set .seg button.on{background:#fff;color:#0a0f1a;box-shadow:0 0 14px rgba(255,255,255,.25)}" +
+        "#rb-set .tog{width:64px;height:30px;border-radius:15px;background:rgba(255,255,255,.14);position:relative;cursor:pointer;transition:background .2s;flex:none}" +
+        "#rb-set .tog::after{content:'';position:absolute;left:3px;top:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:left .2s;box-shadow:0 2px 6px rgba(0,0,0,.4)}" +
+        "#rb-set .tog.on{background:#20c05c}#rb-set .tog.on::after{left:37px}" +
+        "#rb-set .tog-l{margin-left:14px;font-size:14px;letter-spacing:3px;color:#9fb0cc}" +
+        "#rb-set .desc{margin:6px 0 0 0;font-size:12.5px;line-height:1.45;color:#9aa6bd;letter-spacing:.2px}" +
+        "#rb-set .now{margin:10px 0 0 0;padding:7px 12px;font-size:13px;letter-spacing:1.5px;background:rgba(255,211,77,.1);border-left:3px solid #ffd34d;color:#ffe08a;display:none}" +
+        "#rb-set .now.on{display:block}" +
+        "#rb-set .ft{position:absolute;left:28px;right:28px;bottom:22px;display:flex;align-items:center;gap:16px}" +
+        "#rb-set .ft span{flex:1;font-size:12px;color:#7f8ba2;letter-spacing:.4px}" +
+        "#rb-set .ft button{font-family:" + F + ";font-size:18px;color:#0a0f1a;background:#fff;border:0;padding:9px 34px;cursor:pointer;transform:skewX(-10deg);box-shadow:0 6px 18px rgba(0,0,0,.45)}" +
+        "#rb-set .ft button i{display:inline-block;font-style:normal;transform:skewX(10deg)}" +
+        "#rb-set .ft button:hover{filter:brightness(1.08)}";
+    var st = document.createElement("style");
+    st.id = "rb-set-css"; st.textContent = css;
+    document.head.appendChild(st);
+}
+function rbSetWord(key, fallback) { try { var s = String(_Wm(rbExMaster(), rbExMaster(), key)); return s && s !== key ? s : fallback; } catch (err) { return fallback; } }
+function rbSetRows() {
+    var ex = RB_EX.on, g = rbExMaster(), set = rbSetCur();
+    var diff = ex ? set.diff : (RB_REAL.on ? RB_REAL.b3Q : (g ? g._3Q : 2));
+    var qtr = ex ? set.qtr : (g ? g._XP : 0);
+    return [
+        { k: "weather", t: "WEATHER", h: "Auto uses the home stadium's climate", v: set.weather,
+          o: [["auto", "AUTO"], ["clear", "CLEAR"], ["rain", "RAIN"], ["snow", "SNOW"]] },
+        { k: "time", t: "TIME OF DAY", h: "Auto mixes in some dusk and night games", v: set.time,
+          o: [["auto", "AUTO"], ["day", "DAY"], ["dusk", "DUSK"], ["night", "NIGHT"]] },
+        { k: "qtr", t: "QUARTER LENGTH", h: "", v: qtr,
+          o: [[-1, rbSetWord("ui_min1", "1 Min").toUpperCase()], [0, rbSetWord("ui_min2", "2 Mins").toUpperCase()], [1, rbSetWord("ui_min3", "3 Mins").toUpperCase()]] },
+        { k: "diff", t: "DIFFICULTY", h: "How hard an even game is", v: diff,
+          o: [[0, rbSetWord("ui_Difficulty0", "Dynamic").toUpperCase()], [1, rbSetWord("ui_Difficulty1", "Easy").toUpperCase()],
+              [2, rbSetWord("ui_Difficulty2", "Medium").toUpperCase()], [3, rbSetWord("ui_Difficulty3", "Hard").toUpperCase()],
+              [4, rbSetWord("ui_Difficulty4", "Extreme").toUpperCase()]] }
+    ];
+}
+function rbSetRender() {
+    var el = document.getElementById("rb-set");
+    if (!el) return;
+    var ex = RB_EX.on, set = rbSetCur(), rows = rbSetRows(), h = "";
+    for (var i = 0; i < rows.length; i++) {
+        var r = rows[i];
+        h += '<div class="row"><label>' + r.t + (r.h ? "<small>" + r.h + "</small>" : "") + '</label><div class="seg">';
+        for (var j = 0; j < r.o.length; j++) {
+            h += '<button data-k="' + r.k + '" data-v="' + r.o[j][0] + '" class="' + (String(r.o[j][0]) === String(r.v) ? "on" : "") + '"><span>' + r.o[j][1] + "</span></button>";
+        }
+        h += "</div></div>";
+    }
+    h += '<div class="row" style="border:0"><label>REALISM</label><div class="tog' + (set.realism ? " on" : "") + '" data-k="realism"></div>' +
+         '<span class="tog-l">' + (set.realism ? "ON" : "OFF") + "</span></div>";
+    h += '<div class="desc">The matchup decides how tough each game plays. A stronger opponent plays you harder and a weaker one easier; road games are harder, home games easier' +
+         (ex ? "" : ", and a big fan base or a winning record means everyone brings their best") +
+         ". CPU teams also run the clock to protect a late lead and hurry when behind. Difficulty still sets how hard an even game is.</div>";
+    var now = "";
+    try {
+        var g = rbExMaster();
+        if (set.realism && g && g._My && g._My.length > 1 && rbExRoom() === 21) {
+            var save = g._3Q, t;
+            g._3Q = RB_REAL.on ? RB_REAL.b3Q : g._3Q;
+            t = rbRealTarget(g);
+            g._3Q = save;
+            now = "THIS GAME: " + rbDiffName(g, t.q, t.d).toUpperCase() + " · " + t.why.join(" · ").toUpperCase();
+        }
+    } catch (err) {}
+    h += '<div class="now' + (now ? " on" : "") + '">' + now + "</div>";
+    el.querySelector(".rows").innerHTML = h;
+    el.querySelector(".mode i").textContent = ex ? "EXHIBITION" : "DYNASTY";
+    el.querySelector(".ft span").textContent = ex ? "Exhibition settings are used for every exhibition." :
+        "Difficulty and quarter length are saved with this Dynasty. Changes apply from the next kickoff.";
+}
+function rbSetPick(k, v) {
+    var ex = RB_EX.on, set = rbSetCur(), g = rbExMaster();
+    if (k === "realism") set.realism = !set.realism;
+    else if (k === "weather" || k === "time") set[k] = v;
+    else if (k === "diff" || k === "qtr") {
+        v = +v;
+        if (ex) { set[k] = v; if (g) { if (k === "diff") g._3Q = v; else g._XP = v; } }
+        else if (g) { if (k === "diff") { if (RB_REAL.on) RB_REAL.b3Q = v; else g._3Q = v; } else g._XP = v; }
+    }
+    rbSetSave();
+    rbSetRender();
+}
+function rbSetKey(ev) {
+    if (!RB_UI.open) return;
+    if (ev.key === "Escape" || ev.key === "Enter") rbSetClose();
+    ev.preventDefault(); ev.stopImmediatePropagation();           // the game doesn't see keys while the panel is open
+}
+function rbSetOpen() {
+    rbSetCss();
+    var el = document.getElementById("rb-set");
+    if (!el) {
+        el = document.createElement("div");
+        el.id = "rb-set";
+        el.innerHTML = '<div class="st"><div class="card"><div class="hd"><b>GAME SETTINGS</b><span class="mode"><i></i></span>' +
+            '<button class="x" title="Close">✕</button></div><div class="rows"></div>' +
+            '<div class="ft"><span></span><button class="done"><i>DONE</i></button></div></div></div>';
+        document.body.appendChild(el);
+        el.addEventListener("click", function (ev) {
+            ev.stopPropagation();
+            var t = ev.target.closest ? ev.target.closest("[data-k], .x, .done") : null;
+            if (!t) { if (ev.target === el) rbSetClose(); return; }
+            if (t.classList.contains("x") || t.classList.contains("done")) { rbSetClose(); return; }
+            rbSetPick(t.getAttribute("data-k"), t.getAttribute("data-v"));
+        });
+        ["pointerdown", "pointerup", "mousedown", "mouseup", "touchstart", "touchend"].forEach(function (t) {
+            el.addEventListener(t, function (ev) { ev.stopPropagation(); });
+        });
+        window.addEventListener("keydown", rbSetKey, true);
+        window.addEventListener("resize", function () { rbSetFit(); });
+    }
+    RB_UI.open = true;
+    rbSetRender();
+    el.style.display = "flex";
+    rbSetFit();
+    requestAnimationFrame(function () { el.classList.add("show"); });
+}
+function rbSetFit() {
+    var el = document.getElementById("rb-set");
+    if (!el) return;
+    var s = Math.min(window.innerWidth / 960, window.innerHeight / 540), st = el.querySelector(".st");
+    if (st) st.style.transform = "scale(" + s + ")";
+}
+function rbSetClose() {
+    var el = document.getElementById("rb-set");
+    RB_UI.open = false;
+    if (!el) return;
+    el.classList.remove("show");
+    setTimeout(function () { if (!RB_UI.open) el.style.display = "none"; }, 200);
+}
+
+/* Hooks: realism and lighting follow the game in and out of the match room; saves and the end of
+   the game always see the difficulty you chose; CPU drives use the clock like real coaches. */
+(function () {
+    if (typeof _in === "function") {
+        var goRoom = _in;
+        _in = function (room) {
+            if (room === 17) {
+                var r = goRoom.apply(this, arguments);
+                try { rbRealApply(); rbLightPick(); } catch (err) {}
+                return r;
+            }
+            rbRealRestore();
+            return goRoom.apply(this, arguments);
+        };
+    }
+    if (typeof _IF1 === "function") {
+        var endGame = _IF1;
+        _IF1 = function () { rbRealRestore(); return endGame.apply(this, arguments); };
+    }
+    if (typeof _Qr === "function") {
+        var saveGame = _Qr;
+        _Qr = function () {
+            if (!RB_REAL.on) return saveGame.apply(this, arguments);
+            var g = rbExMaster(), q = g._3Q, d = g._Q41;
+            g._3Q = RB_REAL.b3Q; g._Q41 = RB_REAL.bQ41;
+            try { return saveGame.apply(this, arguments); }
+            finally { g._3Q = q; g._Q41 = d; }
+        };
+    }
+    if (typeof _nE1 === "function") {
+        var driveTime = _nE1;
+        _nE1 = function (dm, em, a, b, txt) {
+            try {
+                if (RB_REAL.on && dm._Mo != dm._No && dm._fE1) {
+                    var lead = (+dm._fE1[dm._Mo ? 1 : 0] || 0) - (+dm._fE1[dm._No ? 1 : 0] || 0), q = +dm._rV || 0, f = 1;
+                    if (q >= 4) f = lead > 0 ? 1.35 : (lead < 0 ? (lead >= -8 ? 0.7 : 0.55) : 1);
+                    else if (q === 2 && lead < 0) f = 0.85;
+                    if (f !== 1) { a = Math.max(1, Math.round(a * f)); b = Math.max(a, Math.round(b * f)); }
+                }
+            } catch (err) {}
+            return driveTime.call(this, dm, em, a, b, txt);
         };
     }
 })();
@@ -121913,7 +122390,8 @@ function _d9(_dm, _em) {
 					}
 			}
 	}
-	;if ((yyGetBool(!yyGetBool(_5n(_Jm(_dm, _em, 92)._uA, "op_weather")))) || (yyGetBool(yyfequal(_dm._jI, 0))) || (yyGetBool(_Jm(_dm, _em, 92)._LF))) {
+	;if (rbWeatherForce(_dm)) return;
+	if ((yyGetBool(!yyGetBool(_5n(_Jm(_dm, _em, 92)._uA, "op_weather")))) || (yyGetBool(yyfequal(_dm._jI, 0))) || (yyGetBool(_Jm(_dm, _em, 92)._LF))) {
 			{
 					_wz(_dm);
 					return;
@@ -125627,6 +126105,7 @@ function _pa(_dm, _em) {
 	_Ss = yyfplus(_Ss, 14);
 	_gt(_dm, _em, _Qs, _Ss, _8t(_Wm(_dm, _em, "ui_Defense")));
 	_9s(_dm, 102, _dm._Oi1[_im(1, _dm._Oi1)], yyfminus(_Mm(_tW), 5), _Ss, (-1), 1, 0, global._8U1, 1);
+	rbPreDraw(_dm, _em);
 }
 function _qa(_dm, _em) {
 	_Of1(_dm, _em);
