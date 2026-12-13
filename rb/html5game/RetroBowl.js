@@ -571,6 +571,111 @@ function rbDrawPreMatchLogo(dm) {
     };
 })();
 
+/* ---------- More uniform combos ----------
+   Every team keeps its four kits (home, away, alternate, rush) and gets extra mix-and-match
+   combos made from its own real kits: one kit's helmet and jersey with another kit's pants,
+   the way NFL teams mix their sets. On the pre-match screen the uniform button now cycles
+   through all of them. A combo is [jersey kit, pants kit] (0 home, 1 away, 2 alternate,
+   3 rush), [jersey kit, ["$pants", "$pants stripe"]] for pants that aren't in the four kits,
+   or {w: label kit, k: [8 colours]} for a whole kit of its own. */
+var RB_KIT_COMBOS = {"0":[[1,0],[0,3],[1,3],[3,0],[3,1],{"w":2,"k":["$003087","$c8102e","$9ea2a2","$003087","$9ea2a2","$003087","$003087","$003087"]}],"1":[[1,0],[2,1]],"2":[[0,2],[1,2],[0,3],[1,3],[3,0],[3,2]],"3":[[0,1],[1,0]],"4":[[0,3],[1,3]],"5":[[1,0],[2,1]],"6":[[0,1],[1,0],[0,2],[1,2],[0,3],[1,3]],"7":[[0,3],[1,3],[3,0]],"8":[[0,1],[1,0],[0,3],[1,3],[2,0],[2,3]],"9":[[0,1],[1,0],[0,3],[1,3],[2,0],[2,3]],"10":[[0,1],[1,0],[0,3],[1,3],[2,1],[3,0]],"11":[[0,3],[1,3],[3,0]],"12":[[0,1],[1,0],[0,3],[1,3],[3,0],[3,1]],"13":[[0,2],[1,2],[0,3],[1,3],[2,0],[3,0]],"14":[[0,2],[1,2],[0,3],[1,3],[3,0],[3,2]],"15":[[0,1],[1,0],[2,1]],"16":[[0,1],[1,0],[0,2],[1,2],[0,3],[1,3]],"17":[[0,2],[1,2],[0,3],[1,3],[2,0],[2,3]],"18":[[1,["$004851","$010101"]]],"19":[[0,1],[1,0],[1,3]],"20":[[0,1],[1,0]],"21":[[0,1],[1,0],[0,2],[1,2],[2,0],[2,1]],"22":[[0,2],[1,2],[2,0],[3,0]],"23":[[0,2],[1,2],[0,3],[1,3],[2,0],[3,0]],"24":[[0,1],[1,0],[3,0]],"25":[[0,1],[1,0],[0,3],[1,3],[3,0],[3,1]],"26":[[0,3],[1,3]],"27":[[0,1],[1,0],[3,0]],"28":[[0,1],[1,0],[0,2],[1,2],[3,0],[3,2]],"29":[[0,1],[1,0],[0,3],[1,3],[2,0],[2,3]],"30":[[0,2],[1,2],[0,3],[1,3]],"31":[[0,2],[1,2],[3,2]]};
+/* Kits replaced outright (team -> kit -> helmet, helmet logo, jersey, sleeves, pants, pants stripe,
+   socks, socks). The Bills' alternate is blue over blue; their old alternate is kept as "Alt 2". */
+var RB_KIT_SET = {"0":{"2":["$ffffff","$003087","$003087","$c8102e","$003087","$c8102e","$003087","$003087"]}};
+var RB_KIT_FIELDS = ["_gD", "_oD", "_vD", "_CD", "_JD", "_QD", "_XD", "_3E"];
+var RB_KIT_WORDS = ["ui_Home", "ui_Away", "ui_Alternate", "ui_Rush"];
+var RB_KIT_DOT_SPR = {};
+
+function rbKitCount(uid) { var c = RB_KIT_COMBOS[uid]; return 4 + (c ? c.length : 0); }
+/* The last kit number for the away (side 0) or home (side 1) team of the coming game. */
+function rbKitMax(dm, em, side) {
+    try { return rbKitCount(_5n(_Jm(dm, em, 92)._My[side], "uid")) - 1; } catch (err) { return 3; }
+}
+function rbKitWord(c) { return c.k ? c.w : c[0]; }
+/* "Home 2", "Away 3" ... for an extra combo. */
+function rbKitName(dm, em, uid, kit) {
+    var list = RB_KIT_COMBOS[uid] || [], c = list[kit - 4];
+    if (!c) return _Wm(dm, em, "ui_Home");
+    var n = 2, w = rbKitWord(c);
+    for (var i = 0; i < kit - 4; i++) if (rbKitWord(list[i]) === w) n++;
+    return _Wm(dm, em, RB_KIT_WORDS[w]) + " " + n;
+}
+/* A kit number left over from an earlier game may be past the end for this team. */
+function rbKitClamp(dm, em) {
+    try {
+        var m = _Jm(dm, em, 92);
+        if (m._1O > rbKitMax(dm, em, 0)) m._1O = 0;
+        if (m._8O > rbKitMax(dm, em, 1)) m._8O = 0;
+    } catch (err) {}
+}
+/* Put a set of colours on a kit holder and let the game re-tint it. */
+function rbKitPaint(dm, em, inst, cols) {
+    var o = _Jm(dm, em, inst);
+    for (var i = 0; i < 8; i++) if (cols[i]) o[RB_KIT_FIELDS[i]] = cols[i];
+    _hD(dm, em, inst);
+}
+/* The little bar under the uniform button: one segment per kit, the chosen one white. */
+function rbKitDotsSprite(n, sel) {
+    var key = n + ":" + sel;
+    if (RB_KIT_DOT_SPR[key] !== undefined) return RB_KIT_DOT_SPR[key];
+    try {
+        var w = 3, g = 2, W = n * w + (n - 1) * g;
+        var cv = document.createElement("canvas");
+        cv.width = W + (W & 1); cv.height = 2;           // even width keeps the middle on a pixel
+        var c = cv.getContext("2d");
+        for (var i = 0; i < n; i++) { c.fillStyle = i === sel ? "#ffffff" : "#000000"; c.fillRect(i * (w + g) + (W & 1) / 2, 0, w, 2); }
+        return (RB_KIT_DOT_SPR[key] = rbSpriteFromCanvas(cv, "rb_kitdots_" + key));
+    } catch (err) {
+        return (RB_KIT_DOT_SPR[key] = -1);
+    }
+}
+function rbKitDots(dm, em, side, sel, x, y) {
+    var n = rbKitMax(dm, em, side) + 1;
+    var spr = n > 4 ? rbKitDotsSprite(n, sel) : -1;
+    if (spr < 0) return _1t(dm, 165, Math.min(sel, 3), x, y);
+    _9s(dm, spr, 0, x, y, 1, 1, 0, 16777215, 1);
+}
+/* Button text: on the two uniform buttons, a label too wide for the button ("Home 2") is shrunk to fit. */
+function rbBtnText(dm, em, x, y, s) {
+    if (dm.id == 100386 || dm.id == 100387) {
+        try {
+            var w = _ft(dm, em, s), room = (dm._Rs || 40) - 6;
+            if (w > room) {
+                var k = room / w * (global._fw ? 0.25 : 1);
+                _nw(x, y, s, k, k, 0);
+                return;
+            }
+        } catch (err) {}
+    }
+    _gt(dm, em, x, y, s);
+}
+/* Load a kit: the game's four (with any replaced ones), then kit numbers 4 and up as combos. */
+(function () {
+    if (typeof _Wr !== "function") return;
+    var loadKit = _Wr;
+    _Wr = function (dm, em, uid, inst, kit, file, flag) {
+        var self = this;
+        function base(k) {
+            var r = loadKit.call(self, dm, em, uid, inst, k, file, flag);
+            var set = RB_KIT_SET[uid] && RB_KIT_SET[uid][k];
+            if (set) { try { rbKitPaint(dm, em, inst, set); } catch (err) {} }
+            return r;
+        }
+        if (!(kit >= 4)) return base(kit);
+        var c = (RB_KIT_COMBOS[uid] || [])[kit - 4];
+        if (!c) return base(0);
+        var r, pants, stripe, o;
+        try {
+            if (c.k) { r = base(c.w); rbKitPaint(dm, em, inst, c.k); return r; }
+            if (typeof c[1] === "number") { base(c[1]); o = _Jm(dm, em, inst); pants = o._JD; stripe = o._QD; }
+            else { pants = c[1][0]; stripe = c[1][1]; }
+            r = base(c[0]);
+            if (pants) rbKitPaint(dm, em, inst, [0, 0, 0, 0, pants, stripe, 0, 0]);
+        } catch (err) { console.log("[RB mod] combo kit error: " + err); }
+        return r;
+    };
+})();
+
 /* ---------- Home team logo painted at midfield ---------- */
 var RB_FIELD_LOGO_ALPHA = 0.6;          // 1 = solid paint, 0 = invisible
 var RB_FIELD_LOGO_SIZE = 150;           // even visual size, in field units (the field of play is about 2000 wide, 338 tall)
@@ -63433,7 +63538,7 @@ function _0O(_dm, _em) {
 			(g_yyPrePostObject__ = _Jm(_dm, _em, 92)._1O,
 			_Jm(_dm, _em, 92)._1O = (g_yyPrePostObject__ instanceof Long ? _Jm(_dm, _em, 92)._1O.add(1) : ++_Jm(_dm, _em, 92)._1O),
 			g_yyPrePostObject__);
-			if (yyfgreater(_Jm(_dm, _em, 92)._1O, 3)) {
+			if (yyfgreater(_Jm(_dm, _em, 92)._1O, rbKitMax(_dm, _em, 0))) {
 					_Jm(_dm, _em, 92)._1O = 0
 			}
 			;{
@@ -63456,7 +63561,7 @@ function _7O(_dm, _em) {
 			(g_yyPrePostObject__ = _Jm(_dm, _em, 92)._8O,
 			_Jm(_dm, _em, 92)._8O = (g_yyPrePostObject__ instanceof Long ? _Jm(_dm, _em, 92)._8O.add(1) : ++_Jm(_dm, _em, 92)._8O),
 			g_yyPrePostObject__);
-			if (yyfgreater(_Jm(_dm, _em, 92)._8O, 3)) {
+			if (yyfgreater(_Jm(_dm, _em, 92)._8O, rbKitMax(_dm, _em, 1))) {
 					_Jm(_dm, _em, 92)._8O = 0
 			}
 			;{
@@ -111634,16 +111739,16 @@ function _14(_dm, _em) {
 	;if (yyfless(_Z42(_dm._4t), 230)) {
 			{
 					_Vs(0);
-					_gt(_dm, _em, yyfminus(_Mm(_Qs), 1), yyfplus(_Mm(_Ss), 1), _8t(_dm._Vm));
+					rbBtnText(_dm, _em, yyfminus(_Mm(_Qs), 1), yyfplus(_Mm(_Ss), 1), _8t(_dm._Vm));
 					_Vs(16777215);
-					_gt(_dm, _em, _Qs, _Ss, _8t(_dm._Vm));
+					rbBtnText(_dm, _em, _Qs, _Ss, _8t(_dm._Vm));
 			}
 	} else {
 			{
 					_Vs(16777215);
-					_gt(_dm, _em, yyfminus(_Mm(_Qs), 1), yyfplus(_Mm(_Ss), 1), _8t(_dm._Vm));
+					rbBtnText(_dm, _em, yyfminus(_Mm(_Qs), 1), yyfplus(_Mm(_Ss), 1), _8t(_dm._Vm));
 					_Vs(0);
-					_gt(_dm, _em, _Qs, _Ss, _8t(_dm._Vm));
+					rbBtnText(_dm, _em, _Qs, _Ss, _8t(_dm._Vm));
 					_Vs(16777215);
 			}
 	}
@@ -124844,6 +124949,7 @@ function _oa(_dm, _em) {
 	_Jm(_dm, _em, 100377)._Vm = _u_1(_dm, _em, 0);
 	_dm._mp2 = _Jm(_dm, _em, 92)._My[_im(0, _Jm(_dm, _em, 92)._My)];
 	_dm._np2 = _Jm(_dm, _em, 92)._My[_im(1, _Jm(_dm, _em, 92)._My)];
+	rbKitClamp(_dm, _em);
 	var _op2 = _Jm(_dm, _em, 92)._1O;
 	var _pp2 = -1;
 	if (yyCompareVal(_op2, 0, g_GMLMathEpsilon, false) == 0) {
@@ -124877,7 +124983,8 @@ function _oa(_dm, _em) {
 					break;
 			}
 	}
-	;var _qp2 = _Jm(_dm, _em, 92)._8O;
+	;if (_pp2 === -1) _Wr(_dm, _em, _5n(_dm._mp2, "uid"), 100381, _op2, "");
+	var _qp2 = _Jm(_dm, _em, 92)._8O;
 	var _rp2 = -1;
 	if (yyCompareVal(_qp2, 0, g_GMLMathEpsilon, false) == 0) {
 			_rp2 = 0;
@@ -124910,7 +125017,8 @@ function _oa(_dm, _em) {
 					break;
 			}
 	}
-	;var _sp2 = _Jm(_dm, _em, 92)._1O;
+	;if (_rp2 === -1) _Wr(_dm, _em, _5n(_dm._np2, "uid"), 100382, _qp2, "");
+	var _sp2 = _Jm(_dm, _em, 92)._1O;
 	var _tp2 = -1;
 	if (yyCompareVal(_sp2, 0, g_GMLMathEpsilon, false) == 0) {
 			_tp2 = 0;
@@ -124943,7 +125051,8 @@ function _oa(_dm, _em) {
 					break;
 			}
 	}
-	;var _up2 = _Jm(_dm, _em, 92)._8O;
+	;if (_tp2 === -1) _Jm(_dm, _em, 100386)._Vm = rbKitName(_dm, _em, _5n(_dm._mp2, "uid"), _sp2);
+	var _up2 = _Jm(_dm, _em, 92)._8O;
 	var _vp2 = -1;
 	if (yyCompareVal(_up2, 0, g_GMLMathEpsilon, false) == 0) {
 			_vp2 = 0;
@@ -124976,6 +125085,7 @@ function _oa(_dm, _em) {
 					break;
 			}
 	}
+	if (_vp2 === -1) _Jm(_dm, _em, 100387)._Vm = rbKitName(_dm, _em, _5n(_dm._np2, "uid"), _up2);
 	;{
 			_dr(166040);
 			_dm._2N = _fr(_dm._2N, 793040019);
@@ -125143,8 +125253,8 @@ function _oa(_dm, _em) {
 	;
 }
 function _pa(_dm, _em) {
-	_1t(_dm, 165, _Jm(_dm, _em, 92)._1O, yyfplus(_Mm(_Jm(_dm, _em, 100386).x), 21), yyfplus(_Mm(_Jm(_dm, _em, 100386).y), 40));
-	_1t(_dm, 165, _Jm(_dm, _em, 92)._8O, yyfplus(_Mm(_Jm(_dm, _em, 100387).x), 21), yyfplus(_Mm(_Jm(_dm, _em, 100387).y), 38));
+	rbKitDots(_dm, _em, 0, _Jm(_dm, _em, 92)._1O, yyfplus(_Mm(_Jm(_dm, _em, 100386).x), 21), yyfplus(_Mm(_Jm(_dm, _em, 100386).y), 40));
+	rbKitDots(_dm, _em, 1, _Jm(_dm, _em, 92)._8O, yyfplus(_Mm(_Jm(_dm, _em, 100387).x), 21), yyfplus(_Mm(_Jm(_dm, _em, 100387).y), 38));
 	_Os(global._dw);
 	_do(1);
 	_tt(1);
