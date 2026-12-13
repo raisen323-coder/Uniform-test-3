@@ -73,7 +73,10 @@
 
     <!--Game code -->
     <script type="text/javascript" src="html5game/rosters.js"></script>
-    <script type="text/javascript" src="html5game/RetroBowl.js?WAEAC=1633155445"></script>
+    <script>
+      // Load RetroBowl.js from a new address every minute, so the browser never keeps using an old copy after an upload
+      document.write('<script type="text/javascript" src="html5game/RetroBowl.js?v=' + Math.floor(Date.now() / 60000) + '"><\/script>');
+    </script>
     <script>
       window.onload = GameMaker_Init;
     </script>
