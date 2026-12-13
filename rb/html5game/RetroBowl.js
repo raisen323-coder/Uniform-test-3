@@ -941,6 +941,7 @@ function rbScorebugTick(dm, em) {
         var g = _Jm(dm, em, 92);
         if (g && g._LF) return false;                       // QB practice keeps the old bar
         if (!dm._My || !dm._fE1) return false;
+        RB_SB.ctrl = dm;                                    // the game controller (teams, scores), for the touchdown
         var st = { tla: [], uid: [], rec: [], score: [], to: [3, 3], tag: "", tagKind: "" };
         for (var i = 0; i < 2; i++) {
             var t = dm._My[i];
@@ -1714,6 +1715,7 @@ var RB_TD_CAPH = 84, RB_TD_SX = 1.12;                  // letter height (layout 
 var RB_TD_Q = RB_TD_CAPH / 44;                          // neon tube sizes were tuned at 44 tall and grow with the letters
 var RB_TD_GAP = 5 * RB_TD_Q, RB_TD_PAD = 14 * RB_TD_Q;  // gap between letters, room for the glow
 var RB_TD_LOGO = 96, RB_TD_H = 160, RB_TD_SIDE = 16 * RB_TD_Q;   // logo box, glow height, side margins
+var RB_TD_WASH = 0.2;                                   // team-colour neon over the whole screen (0 = none, 1 = solid)
 /* the nine TOUCHDOWN letters as neon tubes, each in its own cell on one sheet */
 function rbTdNeonWord(colOut, colIn, R) {
     var word = "TOUCHDOWN", capH = RB_TD_CAPH, pad = RB_TD_PAD, fs = capH / rbCapK(), m = rbScratch();
@@ -1876,14 +1878,14 @@ function rbDrawTouchdown(c, td, e, now, u, cy) {
     var logoW = A.logo ? A.logo.w : 0, gapL = 14 * RB_TD_Q;
     var BW = wordW + 2 * (RB_TD_SIDE + (A.logo ? logoW + gapL : 0)), BH = RB_TD_H;
     var hum = 0.93 + 0.07 * Math.sin(e * 0.021) * Math.sin(e * 0.0047 + 1);
-    // neon light spilling onto the field (no board behind the letters)
+    // team-colour neon over the whole screen, even all over (no board or box behind the letters)
     var bo = rbEase((e - T.boardIn) / T.boardDur) * (1 - rbEase((e - T.exit - 240) / 260));
     if (bo > 0.01) {
         c.save();
-        c.globalAlpha = Math.min(1, bo * 1.6);
-        var halo = c.createRadialGradient(480, cy, 10, 480, cy, BW * 0.62);   // neon light spilling onto the field
-        halo.addColorStop(0, rbHex(A.out, 0.22)); halo.addColorStop(1, rbHex(A.out, 0));
-        c.fillStyle = halo; c.fillRect(480 - BW * 0.65, cy - BH * 1.4, BW * 1.3, BH * 2.8);
+        c.setTransform(1, 0, 0, 1, 0, 0);
+        c.globalAlpha = bo * (0.85 + 0.15 * hum);
+        c.fillStyle = rbHex(A.out, RB_TD_WASH * (A.out === "#eef3ff" ? 0.55 : 1));   // white neon: lighter, so it doesn't look like fog
+        c.fillRect(0, 0, c.canvas.width, c.canvas.height);
         c.restore();
     }
     // letters: pop on from the H outward, flicker as they light, fold back into the middle at the end
@@ -1926,10 +1928,9 @@ function rbDrawTouchdown(c, td, e, now, u, cy) {
             if (land > 0 && land < 1 && bo > 0.01) {
                 c.save();
                 c.globalCompositeOperation = "lighter";
-                c.globalAlpha = 0.35 * (1 - land);
-                var fl = c.createRadialGradient(480, cy, 10, 480, cy, BW * 0.55);
-                fl.addColorStop(0, A.out); fl.addColorStop(1, rbHex(A.out, 0));
-                c.fillStyle = fl; c.fillRect(480 - BW * 0.6, cy - BH, BW * 1.2, BH * 2);
+                c.setTransform(1, 0, 0, 1, 0, 0);
+                c.globalAlpha = 0.18 * (1 - land);
+                c.fillStyle = A.out; c.fillRect(0, 0, c.canvas.width, c.canvas.height);
                 c.restore();
             }
         }
@@ -2025,17 +2026,19 @@ function rbSbFrame() {
    rbScorebugSetStyle("fox")   switches the scorebug ("fox", "cbs", "nbc"; "random" goes back to random) */
 function rbScorebugTestTouchdown(team) { RB_SB.testTD = team ? 1 : 0; }
 
-/* The game's own black-and-yellow "Touchdown!!!" banner is replaced: the moment a touchdown is
-   scored (the play result the game shows the banner for), the scorebug touchdown starts for the
-   scoring team, and the game's banner is left blank. The banner still runs for its usual time
+/* The game's own black-and-yellow "Touchdown!!!" banner is replaced: the moment the ball carrier
+   steps into the endzone (when the game would show its banner), the scorebug touchdown starts for
+   the team with the ball, and the game's banner is left blank. The banner still runs for its usual time
    (it just draws nothing), so the game's own timing doesn't change. */
 function rbTouchdownNow(dm) {
-    if (!dm || !dm._My || !dm._fE1 || !RB_SB.st) return;
-    var i = +dm._Mo === 1 ? 1 : 0, t = dm._My[i], now = Date.now();
-    if (!t || RB_SB.td) return;
-    RB_SB.td = { team: i, t0: now, uid: _5n(t, "uid"), other: _5n(dm._My[1 - i], "uid"), tla: String(_5n(t, "tla")).replace(/\./g, "") };
-    RB_SB.tdLast = now; RB_SB.tdTeam = i;
-    RB_SB.prevScore = [Math.round(+dm._fE1[0] || 0), Math.round(+dm._fE1[1] || 0)];   // the 6 points are already on
+    // the ball carrier crossing the goal line calls this with the player; the controller calls it
+    // again a bit later when the 6 points go on. Either way, use the controller's teams.
+    var c = (dm && dm._My && dm._fE1) ? dm : RB_SB.ctrl, now = Date.now();
+    if (!c || !c._My || !RB_SB.st || now - RB_SB.last > 1000 || RB_SB.td) return;
+    var i = +c._Mo === 1 ? 1 : 0, t = c._My[i];                 // _Mo = the team with the ball
+    if (!t) return;
+    RB_SB.td = { team: i, t0: now, uid: _5n(t, "uid"), other: _5n(c._My[1 - i], "uid"), tla: String(_5n(t, "tla")).replace(/\./g, "") };
+    RB_SB.tdLast = now; RB_SB.tdTeam = i;                       // so the score going up later doesn't start it again
 }
 function rbTextPopups() {                                // the game's text pop-ups (object 107)
     var out = [];
@@ -2046,7 +2049,9 @@ function rbTextPopups() {                                // the game's text pop-
     if (typeof _Rv1 !== "function") return;
     var playResult = _Rv1;
     _Rv1 = function (dm, em, res) {
-        if (+res !== 6) return playResult.apply(this, arguments);
+        var conv = false;                                    // a two-point conversion ("Scored!!!") isn't a touchdown
+        try { var g = _Jm(dm, em, 99); conv = !!g && +g._Oo === 6; } catch (err) {}
+        if (+res !== 6 || conv) return playResult.apply(this, arguments);
         var before = rbTextPopups();
         try { rbTouchdownNow(dm); } catch (err) {}
         var out = playResult.apply(this, arguments);
