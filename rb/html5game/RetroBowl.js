@@ -2793,7 +2793,7 @@ function rbSetCss() {
         "#rb-set .hd .x{margin-left:auto;width:34px;height:34px;border:2px solid rgba(255,255,255,.35);background:transparent;color:#fff;font-size:18px;cursor:pointer}" +
         "#rb-set .hd .x:hover{border-color:#fff;background:rgba(255,255,255,.08)}" +
         "#rb-set .rows{position:absolute;left:28px;right:28px;top:74px}" +
-        "#rb-set .row{display:flex;align-items:center;height:48px;border-bottom:1px solid rgba(255,255,255,.07)}" +
+        "#rb-set .row{display:flex;align-items:center;height:42px;border-bottom:1px solid rgba(255,255,255,.07)}" +
         "#rb-set .row label{width:190px;flex:none;font-size:15px;letter-spacing:3px;color:#dfe6f3}" +
         "#rb-set .row label small{display:block;font-size:11px;letter-spacing:.5px;color:#7f8ba2;margin-top:1px}" +
         "#rb-set .seg{display:flex;gap:6px;flex:1}" +
@@ -2826,6 +2826,8 @@ function rbSetRows() {
     return [
         { k: "weather", t: "WEATHER", h: "Auto uses the home stadium's climate", v: set.weather,
           o: [["auto", "AUTO"], ["clear", "CLEAR"], ["rain", "RAIN"], ["snow", "SNOW"]] },
+        { k: "def", t: "PLAY DEFENSE", h: "Play the CPU's drives yourself", v: set.def === false ? "off" : "on",
+          o: [["on", "ON"], ["off", "OFF · SIMULATE"]] },
         { k: "time", t: "TIME OF DAY", h: "Auto mixes in evening and night games", v: set.time === "dusk" ? "evening" : set.time,
           o: [["auto", "AUTO"], ["day", "DAY"], ["afternoon", "AFTERNOON"], ["evening", "EVENING"], ["night", "NIGHT"]] },
         { k: "qtr", t: "QUARTER LENGTH", h: "", v: qtr,
@@ -2874,6 +2876,7 @@ function rbSetPick(k, v) {
     var ex = RB_EX.on, set = rbSetCur(), g = rbExMaster();
     if (k === "realism") set.realism = !set.realism;
     else if (k === "weather" || k === "time") set[k] = v;
+    else if (k === "def") set.def = (v === "on");
     else if (k === "diff" || k === "qtr") {
         v = +v;
         if (ex) { set[k] = v; if (g) { if (k === "diff") g._3Q = v; else g._XP = v; } }
