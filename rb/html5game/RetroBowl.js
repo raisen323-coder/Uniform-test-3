@@ -417,10 +417,30 @@ function rbGetLogo(uid) {
     if (!url) return null;
     e = RB_LOGO_IMG[key] = { img: new Image(), ready: false };
     e.img.crossOrigin = "anonymous";
-    e.img.onload = function () { e.trim = rbTrimBox(e.img); e.ready = true; };
+    e.img.onload = function () { e.trim = rbTrimBox(e.img); e.tint = rbTintLogo(e.img, RB_LOGO_TINT[key]); e.ready = true; };
     e.img.onerror = function () { e.ready = false; console.log("[RB mod] logo for team " + key + " didn't load"); };
     e.img.src = url;
     return null;
+}
+
+/* One-colour logos on the scoreboards (team uid -> colour). These logos are a single colour that
+   blends into the team's own panel, so the scoreboards draw them in this colour instead.
+   The pre-match screen keeps the normal logos. */
+var RB_LOGO_TINT = {
+    "3": "#ffffff",    // Jets: white
+    "17": "#ffffff",   // Giants: white
+    "21": "#ffd100"    // Rams: yellow (on a blue panel, see RB_SB_PANEL)
+};
+function rbTintLogo(img, col) {
+    if (!col) return null;
+    try {
+        var cv = document.createElement("canvas"); cv.width = img.naturalWidth; cv.height = img.naturalHeight;
+        var g = cv.getContext("2d");
+        g.drawImage(img, 0, 0);
+        g.globalCompositeOperation = "source-in";   // keep the logo's shape, swap its colour
+        g.fillStyle = col; g.fillRect(0, 0, cv.width, cv.height);
+        return cv;
+    } catch (err) { return null; }
 }
 
 /* The part of a logo image that isn't see-through (ESPN logos have empty space around them). */
@@ -429,27 +449,43 @@ function rbTrimBox(img) {
     try {
         var cv = document.createElement("canvas"); cv.width = w; cv.height = h;
         var g = cv.getContext("2d"); g.drawImage(img, 0, 0);
-        var d = g.getImageData(0, 0, w, h).data, x0 = w, y0 = h, x1 = -1, y1 = -1;
+        var d = g.getImageData(0, 0, w, h).data, x0 = w, y0 = h, x1 = -1, y1 = -1, area = 0;
         for (var yy = 0; yy < h; yy++) {
             for (var xx = 0; xx < w; xx++) {
-                if (d[(yy * w + xx) * 4 + 3] > 20) {
+                var al = d[(yy * w + xx) * 4 + 3];
+                area += al;
+                if (al > 20) {
                     if (xx < x0) x0 = xx; if (xx > x1) x1 = xx;
                     if (yy < y0) y0 = yy; if (yy > y1) y1 = yy;
                 }
             }
         }
-        return x1 < x0 ? full : { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+        if (x1 < x0) return full;
+        var tw = x1 - x0 + 1, th = y1 - y0 + 1;
+        return { x: x0, y: y0, w: tw, h: th, cov: Math.max(0.15, Math.min(1, area / 255 / (tw * th))) };
     } catch (err) { return full; }
 }
 
-/* Draw a team logo trimmed to its visible part and fitted inside maxW x maxH, centred on x, cy.
-   Falls back to the abbreviation until the logo has loaded. */
-function rbDrawLogoFit(c, uid, x, cy, maxW, maxH, tla, tlaCapH, tlaColor, tlaOpts) {
+/* Draw a team logo trimmed to its visible part, centred on x, cy, never bigger than maxW x maxH.
+   With size given, logos are sized evenly: every logo gets the same "visual size" (the square root
+   of its box area, nudged up a little for open/outline logos and down for solid ones), so a wide
+   logo like the Patriots and a tall one like the Raiders look the same size. Without size it just
+   fits the box. Falls back to the abbreviation until the logo has loaded. */
+var RB_LOGO_EVEN_K = 0.25;   // how much fill matters: 0 = box area only
+var RB_LOGO_EYE = {          // team uid -> size nudge from checking by eye (1 = no change, 0.9 = 10% smaller)
+    "3": 0.9,                // Jets (solid white looks heavier)
+    "13": 0.95,              // Colts
+    "17": 0.86,              // Giants (solid white looks heavier)
+    "21": 0.9                // Rams (solid yellow looks heavier)
+};
+function rbDrawLogoFit(c, uid, x, cy, maxW, maxH, tla, tlaCapH, tlaColor, tlaOpts, size) {
     var logo = rbGetLogo(uid), e = RB_LOGO_IMG[String(uid)];
     if (logo) {
         var t = (e && e.trim) || { x: 0, y: 0, w: logo.naturalWidth, h: logo.naturalHeight };
-        var s = Math.min(maxW / t.w, maxH / t.h), dw = t.w * s, dh = t.h * s;
-        c.drawImage(logo, t.x, t.y, t.w, t.h, x - dw / 2, cy - dh / 2, dw, dh);
+        var s = Math.min(maxW / t.w, maxH / t.h);
+        if (size) s = Math.min(s, size * (RB_LOGO_EYE[String(uid)] || 1) / (Math.sqrt(t.w * t.h) * Math.pow(t.cov || 0.6, RB_LOGO_EVEN_K)));
+        var dw = t.w * s, dh = t.h * s;
+        c.drawImage((e && e.tint) || logo, t.x, t.y, t.w, t.h, x - dw / 2, cy - dh / 2, dw, dh);
         return dw;
     }
     rbCap(c, tla, x, cy, tlaCapH, tlaColor, "center", tlaOpts);
@@ -462,8 +498,32 @@ var RB_PRE_LOGO_SIZE = 1.05;   // logo height compared to the player's height
 var RB_PRE_TEAM = {};          // pre-match player instance id -> team uid
 var RB_LOGO_SPR = {};          // team uid -> game sprite index made from the logo
 
-/* Turn a loaded logo into a game sprite (same steps the game uses for
+/* Turn a canvas into a game sprite with its origin in the middle (same steps the game uses for
    sprite_create_from_surface), so it can be drawn inside the game's own draw order. */
+function rbSpriteFromCanvas(cv, name) {
+    var W = cv.width, H = cv.height;
+    cv.complete = true;
+    var spr = new _mO3();
+    var idx = _0Z2._oO3(spr);
+    spr._31 = name;
+    spr.width = W; spr.height = H;
+    spr._Hv3 = new _jn3(); spr._Hv3.right = W; spr._Hv3.bottom = H;
+    spr._d1 = true; spr._e1 = true; spr.preload = true;
+    spr._pO3 = 0; spr._qO3 = false;
+    spr._g1 = W / 2; spr._h1 = H / 2;          // origin in the middle
+    spr._rO3 = true; spr._OZ2 = 1; spr._sO3 = false; spr._tO3 = false;
+    spr._PZ2 = []; spr._1Y2 = []; spr._uO3 = [];
+    spr._vO3();
+    var t = new _nb3();
+    spr._1Y2[0] = t;
+    t.x = 0; t.y = 0; t._a2 = W; t._b2 = H;
+    t._fl = 0; t._gl = 0; t._hl = W; t._il = H; t._jl = W; t._kl = H;
+    t._ll = _hO3(cv); t._8Y2 = _4Y2[t._ll];
+    _wO3(t);
+    return idx;
+}
+
+/* Turn a loaded logo into a square game sprite for the pre-match screen. */
 function rbLogoSprite(uid) {
     var key = String(uid);
     if (RB_LOGO_SPR[key] !== undefined) return RB_LOGO_SPR[key];
@@ -478,24 +538,7 @@ function rbLogoSprite(uid) {
         var a = img.naturalWidth / img.naturalHeight, w = N, h = N;
         if (a > 1) h = N / a; else w = N * a;
         cx.drawImage(img, (N - w) / 2, (N - h) / 2, w, h);
-        cv.complete = true;
-        var spr = new _mO3();
-        var idx = _0Z2._oO3(spr);
-        spr._31 = "rb_logo_" + key;
-        spr.width = N; spr.height = N;
-        spr._Hv3 = new _jn3(); spr._Hv3.right = N; spr._Hv3.bottom = N;
-        spr._d1 = true; spr._e1 = true; spr.preload = true;
-        spr._pO3 = 0; spr._qO3 = false;
-        spr._g1 = N / 2; spr._h1 = N / 2;          // origin in the middle
-        spr._rO3 = true; spr._OZ2 = 1; spr._sO3 = false; spr._tO3 = false;
-        spr._PZ2 = []; spr._1Y2 = []; spr._uO3 = [];
-        spr._vO3();
-        var t = new _nb3();
-        spr._1Y2[0] = t;
-        t.x = 0; t.y = 0; t._a2 = N; t._b2 = N;
-        t._fl = 0; t._gl = 0; t._hl = N; t._il = N; t._jl = N; t._kl = N;
-        t._ll = _hO3(cv); t._8Y2 = _4Y2[t._ll];
-        _wO3(t);
+        var idx = rbSpriteFromCanvas(cv, "rb_logo_" + key);
         RB_LOGO_SPR[key] = idx;
         return idx;
     } catch (err) {
@@ -527,6 +570,246 @@ function rbDrawPreMatchLogo(dm) {
         return loadKit.apply(this, arguments);
     };
 })();
+
+/* ---------- Home team logo painted at midfield ---------- */
+var RB_FIELD_LOGO_ALPHA = 0.6;          // 1 = solid paint, 0 = invisible
+var RB_FIELD_LOGO_SIZE = 150;           // even visual size, in field units (the field of play is about 2000 wide, 338 tall)
+var RB_FIELD_LOGO_MAX = [300, 170];     // never wider / taller than this
+var RB_FIELD_LOGO_SQUASH = 1;           // 1 = upright like the game's own field marks; lower = flatter
+var RB_FIELD_LOGO_POS = [1301, 301];    // midfield (x, y)
+/* Logos used only on the field (team uid -> image). The Jets get their green football logo. */
+var RB_FIELD_LOGO_URLS = {
+    "3": "https://upload.wikimedia.org/wikipedia/en/thumb/6/6b/New_York_Jets_logo.svg/960px-New_York_Jets_logo.svg.png"
+};
+var RB_FIELD_IMG = {};                  // uid -> loaded field-only logo
+var RB_FIELD_SPR = {};                  // uid -> { spr, w, h, cov, r } game sprite of the trimmed logo
+
+/* The logo image to paint for a team: its field-only logo if it has one, else the ESPN logo. */
+function rbGetFieldLogo(uid) {
+    var key = String(uid), url = RB_FIELD_LOGO_URLS[key], e = RB_FIELD_IMG[key];
+    if (url && !e) {
+        e = RB_FIELD_IMG[key] = { img: new Image(), ready: false, failed: false };
+        e.img.crossOrigin = "anonymous";
+        e.img.onload = function () { e.trim = rbTrimBox(e.img); e.ready = true; };
+        e.img.onerror = function () { e.failed = true; console.log("[RB mod] field logo for team " + key + " didn't load, using the normal logo"); };
+        e.img.src = url;
+    }
+    if (e && !e.failed) return e.ready ? e : null;
+    var img = rbGetLogo(uid), n = RB_LOGO_IMG[key];
+    return img && n ? n : null;
+}
+
+function rbFieldLogoSprite(uid) {
+    var key = String(uid);
+    if (RB_FIELD_SPR[key]) return RB_FIELD_SPR[key];
+    var e = rbGetFieldLogo(uid);
+    if (!e) return null;
+    var t = e.trim || { x: 0, y: 0, w: e.img.naturalWidth, h: e.img.naturalHeight, cov: 0.6 };
+    try {
+        // size on the field (field units per logo pixel), sized evenly like the scorebugs
+        var s = Math.min(RB_FIELD_LOGO_MAX[0] / t.w, RB_FIELD_LOGO_MAX[1] / t.h,
+                         RB_FIELD_LOGO_SIZE / (Math.sqrt(t.w * t.h) * Math.pow(t.cov || 0.6, RB_LOGO_EVEN_K)));
+        // made at 2x that size: the game scales sprites with sharp pixel-art sampling, so a big
+        // image shrunk a lot would come out jagged
+        var r = Math.min(1, 2 * s);         // sprite pixels per logo pixel
+        var cv = document.createElement("canvas");
+        cv.width = Math.max(1, Math.round(t.w * r)); cv.height = Math.max(1, Math.round(t.h * r));
+        var g = cv.getContext("2d");
+        g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "high";
+        g.drawImage(e.img, t.x, t.y, t.w, t.h, 0, 0, cv.width, cv.height);
+        RB_FIELD_SPR[key] = { spr: rbSpriteFromCanvas(cv, "rb_field_logo_" + key), k: s / r };   // k: sprite pixels -> field units
+    } catch (err) {
+        console.log("[RB mod] couldn't make the field logo for team " + key, err);
+        RB_FIELD_SPR[key] = { spr: -1 };
+    }
+    return RB_FIELD_SPR[key];
+}
+
+/* Paint the home team's logo at midfield. Called from the field's own draw (after the turf and
+   endzones, before the players), so players run over it. Logos are sized evenly, like the scorebugs. */
+function rbDrawFieldLogo(dm) {
+    if (!dm._My || !dm._My[1]) return;
+    var uid = _5n(dm._My[1], "uid");
+    if (uid === undefined || uid < 0) return;
+    var f = rbFieldLogoSprite(uid);
+    if (!f || f.spr < 0) return;
+    _9s(dm, f.spr, 0, RB_FIELD_LOGO_POS[0], RB_FIELD_LOGO_POS[1], f.k, f.k * RB_FIELD_LOGO_SQUASH, 0, 16777215, RB_FIELD_LOGO_ALPHA);
+}
+
+/* ---------- Endzones: grass coloured, with the home team's endzone design painted on ---------- */
+var RB_ENDZONE_ALPHA = 0.6;             // 1 = solid paint, 0 = invisible
+var RB_TEAM_NICK = ["BILLS", "DOLPHINS", "PATRIOTS", "JETS", "BRONCOS", "CHIEFS", "CHARGERS", "RAIDERS",
+                    "RAVENS", "BENGALS", "BROWNS", "STEELERS", "TEXANS", "COLTS", "JAGUARS", "TITANS",
+                    "COWBOYS", "GIANTS", "EAGLES", "COMMANDERS", "CARDINALS", "RAMS", "49ERS", "SEAHAWKS",
+                    "BEARS", "LIONS", "PACKERS", "VIKINGS", "FALCONS", "PANTHERS", "SAINTS", "BUCCANEERS"];
+/* Each team's endzone (team uid -> design). Left and right endzones can say different things.
+   bg: endzone colour (null = plain grass), text: [left endzone, right endzone], col: letters,
+   line: letter outline (null = none), font: one of the mod's embedded open fonts,
+   frame: a strip of grass round the coloured part, logos: NFL shield + conference logo (Bills only). */
+var RB_ENDZONE_DESIGN = {
+    "0":  { bg: "#c8102e", text: ["BILLS", "BILLS"], col: "#ffffff", line: null, font: ["RBAlfaSlab", 0, 1.0], logos: true },
+    "1":  { bg: "#008e97", text: ["MIAMI", "DOLPHINS"], col: "#ffffff", line: "#fc4c02" },
+    "2":  { bg: "#002244", text: ["NEW ENGLAND", "PATRIOTS"], col: "#ffffff", line: "#c60c30" },
+    "3":  { bg: "#115740", text: ["NEW YORK", "JETS"], col: "#ffffff", line: null },
+    "4":  { bg: "#002244", text: ["DENVER", "BRONCOS"], col: "#fb4f14", line: "#ffffff" },
+    "5":  { bg: "#e31837", text: ["CHIEFS", "CHIEFS"], col: "#ffffff", line: "#ffb81c" },
+    "6":  { bg: "#0080c6", text: ["LOS ANGELES", "CHARGERS"], col: "#ffffff", line: "#ffc20e", frame: true },
+    "7":  { bg: "#000000", text: ["RAIDERS", "RAIDERS"], col: "#ffffff", line: "#a5acaf" },
+    "8":  { bg: "#000000", text: ["BALTIMORE", "RAVENS"], col: "#ffffff", line: "#9e7c0c" },
+    "9":  { bg: "#000000", text: ["CINCINNATI", "BENGALS"], col: "#fb4f14", line: "#ffffff" },
+    "10": { bg: "#311d00", text: ["CLEVELAND", "BROWNS"], col: "#ff3c00", line: "#ffffff" },
+    "11": { bg: null, text: ["STEELERS", "STEELERS"], col: "#101820", line: "#ffb612" },
+    "12": { bg: "#03202f", text: ["HOUSTON", "TEXANS"], col: "#ffffff", line: "#a71930" },
+    "13": { bg: "#002c5f", text: ["INDIANAPOLIS", "COLTS"], col: "#ffffff", line: null },
+    "14": { bg: "#006778", text: ["JACKSONVILLE", "JAGUARS"], col: "#ffffff", line: "#d7a22a" },
+    "15": { bg: "#0c2340", text: ["TENNESSEE", "TITANS"], col: "#4b92db", line: "#ffffff" },
+    "16": { bg: "#041e42", text: ["DALLAS", "COWBOYS"], col: "#ffffff", line: "#869397" },
+    "17": { bg: "#0b2265", text: ["NEW YORK", "GIANTS"], col: "#ffffff", line: "#a71930" },
+    "18": { bg: "#004c54", text: ["PHILADELPHIA", "EAGLES"], col: "#ffffff", line: "#a5acaf" },
+    "19": { bg: "#5a1414", text: ["WASHINGTON", "COMMANDERS"], col: "#ffb612", line: null },
+    "20": { bg: null, text: ["ARIZONA", "CARDINALS"], col: "#97233f", line: "#ffffff" },
+    "21": { bg: "#003594", text: ["LOS ANGELES", "RAMS"], col: "#ffd100", line: null, frame: true },
+    "22": { bg: null, text: ["49ERS", "49ERS"], col: "#aa0000", line: "#b3995d" },
+    "23": { bg: "#002244", text: ["SEATTLE", "SEAHAWKS"], col: "#ffffff", line: "#69be28" },
+    "24": { bg: "#0b162a", text: ["CHICAGO", "BEARS"], col: "#c83803", line: "#ffffff" },
+    "25": { bg: "#0076b6", text: ["DETROIT", "LIONS"], col: "#ffffff", line: "#b0b7bc" },
+    "26": { bg: "#203731", text: ["GREEN BAY", "PACKERS"], col: "#ffb612", line: "#ffffff" },
+    "27": { bg: "#4f2683", text: ["MINNESOTA", "VIKINGS"], col: "#ffffff", line: "#ffc62f" },
+    "28": { bg: "#000000", text: ["ATLANTA", "FALCONS"], col: "#a71930", line: "#ffffff" },
+    "29": { bg: "#101820", text: ["CAROLINA", "PANTHERS"], col: "#0085ca", line: "#bfc0bf" },
+    "30": { bg: "#000000", text: ["NEW ORLEANS", "SAINTS"], col: "#d3bc8d", line: null },
+    "31": { bg: null, text: ["TAMPA BAY", "BUCCANEERS"], col: "#d50a0a", line: "#34302b" }
+};
+var RB_LEAGUE_LOGO_URLS = {
+    nfl: "https://upload.wikimedia.org/wikipedia/en/thumb/a/a2/National_Football_League_logo.svg/330px-National_Football_League_logo.svg.png",
+    afc: "https://upload.wikimedia.org/wikipedia/commons/thumb/7/7a/American_Football_Conference_logo.svg/500px-American_Football_Conference_logo.svg.png",
+    nfc: "https://upload.wikimedia.org/wikipedia/commons/thumb/6/6f/National_Football_Conference_logo.svg/500px-National_Football_Conference_logo.svg.png"
+};
+var RB_LEAGUE_IMG = {};
+var RB_EZ_TINT = {};                    // field style -> grass tint for the game's endzone sprite
+var RB_EZ_SPR = {};                     // "uid_side" -> { spr, cv } endzone design sprite
+
+/* League logo image: the Image once loaded, false if it failed (left out), null while loading. */
+function rbGetLeagueLogo(key) {
+    var e = RB_LEAGUE_IMG[key];
+    if (!e) {
+        e = RB_LEAGUE_IMG[key] = { img: new Image(), ready: false, failed: false };
+        e.img.crossOrigin = "anonymous";
+        e.img.onload = function () { e.ready = true; };
+        e.img.onerror = function () { e.failed = true; console.log("[RB mod] " + key + " logo didn't load, leaving it off the endzone"); };
+        e.img.src = RB_LEAGUE_LOGO_URLS[key];
+    }
+    return e.failed ? false : (e.ready ? e.img : null);
+}
+
+/* Colour to tint the game's endzone sprite so it comes out the same green as the turf.
+   Worked out once per field style (normal, rain, snow, domes) from the game's own art. */
+function rbEndzoneTint(dm) {
+    var f = dm._tb2 | 0;
+    if (RB_EZ_TINT[f] !== undefined) return RB_EZ_TINT[f];
+    var tint = 83 | (149 << 8) | (37 << 16);   // fallback: normal grass
+    try {
+        var avg = function (t, sx, sy, sw, sh, skipWhite) {
+            var cv = document.createElement("canvas"); cv.width = sw; cv.height = sh;
+            var g = cv.getContext("2d");
+            g.drawImage(t._8Y2, t.x + sx, t.y + sy, sw, sh, 0, 0, sw, sh);
+            var d = g.getImageData(0, 0, sw, sh).data, r = 0, gg = 0, b = 0, n = 0;
+            for (var i = 0; i < d.length; i += 4) {
+                if (d[i + 3] < 200) continue;                                          // see-through
+                if (skipWhite && d[i] + d[i + 1] + d[i + 2] > 600) continue;            // yard lines and numbers
+                r += d[i]; gg += d[i + 1]; b += d[i + 2]; n++;
+            }
+            return n ? [r / n, gg / n, b / n] : null;
+        };
+        var turf = avg(_0Z2._c1[1]._1Y2[f], 200, 40, 200, 160, true);   // a stretch of the field of play (spr_field)
+        var ez = avg(_0Z2._c1[29]._1Y2[f], 0, 0, 100, 169, false);      // the endzone sprite (spr_endzone)
+        if (turf && ez) {
+            var c = [0, 1, 2].map(function (k) { return Math.max(0, Math.min(255, Math.round(255 * turf[k] / Math.max(1, ez[k])))); });
+            tint = c[0] | (c[1] << 8) | (c[2] << 16);
+        }
+    } catch (err) {}
+    RB_EZ_TINT[f] = tint;
+    return tint;
+}
+
+/* True once one of the mod's embedded fonts has loaded. (document.fonts.check() also says true
+   for a font that isn't registered yet, which would bake the fallback font into a sprite.) */
+function rbFontReady(fam) {
+    if (!document.fonts || !document.fonts.forEach) return true;
+    var ok = false;
+    document.fonts.forEach(function (f) { if (String(f.family).replace(/["']/g, "") === fam && f.status === "loaded") ok = true; });
+    return ok;
+}
+
+/* One endzone's design for a team (side 0 = left, 1 = right), made once. Drawn in the left
+   endzone's direction: the words read bottom to top; the right endzone is drawn turned around. */
+function rbEndzoneSprite(uid, side) {
+    var key = uid + "_" + side;
+    if (RB_EZ_SPR[key]) return RB_EZ_SPR[key];
+    var nick = RB_TEAM_NICK[uid] || "";
+    var D = RB_ENDZONE_DESIGN[String(uid)] || { bg: rbCol(uid).p, text: [nick, nick], col: "#ffffff", line: null };
+    var TF = D.font || RB_TEAM_FONT[String(uid)] || ["RBArchivoBlack", 0, 1.0];
+    var fam = TF[0], skew = TF[1] || 0, widen = TF[2] || 1;
+    if (!rbFontReady(fam)) return null;                                                     // font still loading
+    var nfl = null, cl = null;
+    if (D.logos) {
+        nfl = rbGetLeagueLogo("nfl"); cl = rbGetLeagueLogo(uid < 16 ? "afc" : "nfc");
+        if (nfl === null || cl === null) return null;                                           // logos still loading
+    }
+    try {
+        var W = 400, H = 676;                       // 2 sprite pixels per field unit (endzone is 200 x 338)
+        var cv = document.createElement("canvas"); cv.width = W; cv.height = H;
+        var g = cv.getContext("2d");
+        var fr = D.frame ? 24 : 0;                  // grass strip round the coloured part
+        if (D.bg) { g.fillStyle = D.bg; g.fillRect(fr, fr, W - 2 * fr, H - 2 * fr); }
+        g.save();
+        g.translate(W / 2, H / 2); g.rotate(-Math.PI / 2);   // from here on, x runs along the endzone
+        var L = H - 2 * fr, ends = 80, box = 116, maxLen = L - 2 * 40, minSx = 0.62;
+        if (D.logos) {
+            var logoAt = function (img, x) {
+                if (!img) return;
+                var s = Math.min(box / img.naturalWidth, box / img.naturalHeight), w = img.naturalWidth * s, h = img.naturalHeight * s;
+                g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "high";
+                g.drawImage(img, x - w / 2, -h / 2, w, h);
+            };
+            logoAt(nfl, L / 2 - ends);         // NFL shield at the top of the left endzone
+            logoAt(cl, -(L / 2 - ends));       // conference logo at the bottom
+            maxLen = L - 2 * (ends + box / 2 + 18);
+        }
+        var name = D.text[side] || nick;
+        if (name) {
+            var em = 200, font = function () { g.font = em + "px '" + fam + "', 'RBAnton', sans-serif"; };
+            font();
+            var m = g.measureText("H"), capR = (m.actualBoundingBoxAscent || em * 0.7) / em;
+            em = 0.46 * (W - 2 * fr) / capR;                        // capitals 46% of the endzone width
+            font();
+            var w0 = g.measureText(name).width, sx = Math.min(widen, maxLen / w0);   // squeeze long names
+            if (sx < minSx) { em *= sx / minSx; sx = minSx; font(); }
+            g.textAlign = "center"; g.textBaseline = "alphabetic"; g.lineJoin = "round";
+            g.transform(sx, 0, skew, 1, 0, 0);                      // widen/squeeze, and the team's slant
+            var y = capR * em / 2;
+            if (D.line) { g.strokeStyle = D.line; g.lineWidth = em * 0.09; g.strokeText(name, 0, y); }
+            g.fillStyle = D.col || "#ffffff";
+            g.fillText(name, 0, y);
+        }
+        g.restore();
+        RB_EZ_SPR[key] = { spr: rbSpriteFromCanvas(cv, "rb_endzone_" + key), cv: cv };
+    } catch (err) {
+        console.log("[RB mod] couldn't make the endzone for team " + uid, err);
+        RB_EZ_SPR[key] = { spr: -1 };
+    }
+    return RB_EZ_SPR[key];
+}
+
+/* Paint the home team's endzones over both (grass coloured) endzones, a little see-through. */
+function rbDrawEndzones(dm) {
+    if (!dm._My || !dm._My[1]) return;
+    var uid = _5n(dm._My[1], "uid");
+    if (uid === undefined || uid < 0) return;
+    var l = rbEndzoneSprite(uid, 0), r = rbEndzoneSprite(uid, 1);
+    if (l && l.spr >= 0) _9s(dm, l.spr, 0, 200, 301, 0.5, 0.5, 0, 16777215, RB_ENDZONE_ALPHA);      // left endzone (x 100-300)
+    if (r && r.spr >= 0) _9s(dm, r.spr, 0, 2402, 301, 0.5, 0.5, 180, 16777215, RB_ENDZONE_ALPHA);   // right endzone (x 2302-2502), turned around
+}
 
 /* Draw the logo first, then the player on top of it. */
 (function () {
@@ -620,7 +903,7 @@ function rbScorebugTick(dm, em) {
         st.min = +dm._yt1 || 0;
         st.sec = +dm._zt1 || 0;
         st.clockColor = "#ffffff";
-        if (st.min == 0) st.clockColor = st.sec < 11 ? "#ff4b4b" : "#ffd23f";
+        if (st.min == 0 && st.sec < 11) st.clockColor = "#ff4b4b";   // no yellow in the last minute; red for the last 10 s
         if (dm._At1) { st.clockColor = "#7fc8ff"; st.tag = "TIMEOUT"; st.tagKind = "timeout"; }
         if (!st.tag && dm._3C != 13 && (dm._qA == 2 || (dm._MK1 == 2 && dm._qA == 10))) {
             if (dm._Lo) {
@@ -966,7 +1249,7 @@ var RB_FOX = {
     bar: { x: [347.5, 516.5], y: 497.5, w: 96, h: 9.5, r: 1 },
     tag: { x: [271, 530], y: 429, w: 159, h: 25, textX: 3.5, cy: 12, capH: 13.24, sx: 0.981, small: 0.8, strokeW: 1.2,
            pcRight: 156, pcCy: 12.75, pcCapH: 11.93, pcSx: 1.152, pcStrokeW: 1.2 },
-    logo: { dx: 168.5, cy: 479.5, w: 100, h: 67 },
+    logo: { dx: 168.5, cy: 479.5, w: 125, h: 74, size: 62 },    // size = the same visual size for every team's logo
     silver: ["#fafafa", "#c6c6c6"], tagSilver: ["#f5f5f5", "#c8c8c8"],
     glow: { color: "rgba(0,0,0,0.4)", blur: 4 }   // faint dark halo so white pieces stand off white field lines
 };
@@ -1044,62 +1327,84 @@ function rbDrawFox(c, st, now) {
     for (i = 0; i < 2; i++) {
         var col = rbCol(st.uid[i]);
         rbDrawLogoFit(c, st.uid[i], cx + (i === 0 ? -1 : 1) * L.logo.dx, L.logo.cy, L.logo.w, L.logo.h,
-                      st.tla[i], 30, col.p, { font: RB_F.foxWide, maxW: 92, stroke: "#ffffff", strokeW: 4.5 });
+                      st.tla[i], 30, col.p, { font: RB_F.foxWide, maxW: 92, stroke: "#ffffff", strokeW: 4.5 }, L.logo.size);
     }
     c.restore();
 }
 
-/* CBS: one solid bar. Team-colour panels with the abbreviation on the outside and a big score
-   on the inside, white timeout dashes under the score; centre box with down & distance on top
-   (in the colour of the team with the ball) and quarter | clock | red play clock on black. */
+/* CBS: your custom remake (measured from the 859x120 mock-up: same 477x66 bar, 0.5553 units per px).
+   Team-colour panels with the logo on the outside and the record under it, a big score on the inside
+   with white timeout dashes under it; centre box with down & distance on top (in the colour of the
+   team with the ball) and "quarter | clock" on black below. */
+var RB_CBS = {
+    W: 477, H: 66, side: 151.5, bottomGap: 16,
+    sep: { w: 2, color: "rgba(0,0,0,0.3)" },
+    score: { dx: 37.7, cy: 26.5, capH: 36.4, sx: 0.876 },               // dx from the panel's inner edge, cy from the top
+    dash: { step: 22.75, w: 15.3, h: 2.2, cy: 59.4, on: "#eceded", off: "rgba(236,237,239,0.25)" },
+    logo: { dx: 41, cy: 25.5, w: 76, h: 48, size: 42 },                   // dx from the panel's outer edge; size = even visual size
+    record: { cy: 59.6, capH: 5.4, alpha: 0.9 },
+    top: { h: 33.3, dx: -2.5, cy: 15.0, capH: 15.0, sx: 1.114, small: 0.68 },
+    qtr: { dx: 46.46, capH: 12.77, sx: 1.154, small: 0.65, color: "#c7c7c9" },
+    clock: { dx: 117.82, capH: 13.88, sx: 0.935, color: "#d3d4d6" },
+    rowDy: 1.16, divider: { dx: 76.7, w: 1.8, hK: 0.78, color: "#626363" },
+    black: "#000302"
+};
 function rbDrawCbs(c, st, now) {
-    var W = 477, H = 66, x0 = 480 - W / 2, y0 = 540 - 16 - H, side = 151.5, mid = W - 2 * side, R = RB_SB.R;
+    var L = RB_CBS, W = L.W, H = L.H, x0 = 480 - W / 2, y0 = 540 - L.bottomGap - H, side = L.side, mid = W - 2 * side, R = RB_SB.R;
+    var F = RB_F.cbs, i, k;
     c.save();
     c.shadowColor = "rgba(0,0,0,0.45)"; c.shadowBlur = 8 * R; c.shadowOffsetY = 2 * R;
-    rbRound(c, x0, y0, W, H, 2); c.fillStyle = "#0a0a0a"; c.fill();
+    rbRound(c, x0, y0, W, H, 2); c.fillStyle = L.black; c.fill();
     c.restore();
     c.save();
     rbRound(c, x0, y0, W, H, 2); c.clip();
-    for (var i = 0; i < 2; i++) {
+    for (i = 0; i < 2; i++) {
         var pc = rbPanelCol(st.uid[i]), px = i === 0 ? x0 : x0 + side + mid, tc = rbTextOn(pc);
-        var g = c.createLinearGradient(0, y0, 0, y0 + H);
-        g.addColorStop(0, rbShade(pc, 0.06)); g.addColorStop(1, rbShade(pc, -0.08));
-        c.fillStyle = g; c.fillRect(px, y0, side, H);
-        c.strokeStyle = "rgba(0,0,0,0.2)"; c.lineWidth = 1; c.strokeRect(px + 0.5, y0 + 0.5, side - 1, H - 1);
-        var scx = i === 0 ? px + side - 38 : px + 38;
-        var fk = rbScoreAt(c, i, scx, y0 + H * 0.42, 36, tc, now, { font: RB_F.cbs, sx: 1.06 });
+        var inner = i === 0 ? px + side : px, outer = i === 0 ? px : px + side, dir = i === 0 ? 1 : -1;   // dir points inward
+        c.fillStyle = pc; c.fillRect(px, y0, side, H);
+        // score with the timeout dashes under it
+        var scx = inner - dir * L.score.dx;
+        var fk = rbScoreAt(c, i, scx, y0 + L.score.cy, L.score.capH, tc, now, { font: F, sx: L.score.sx });
         if (fk > 0) { c.fillStyle = "rgba(255,255,255," + (0.35 * fk) + ")"; c.fillRect(i === 0 ? px + side - 76 : px, y0, 76, H); }
-        for (var k = 0; k < 3; k++) {
-            c.fillStyle = k < st.to[i] ? tc : rbHex(tc, 0.22);
-            c.fillRect(scx - 31.5 + k * 23, y0 + H * 0.89 - 1.5, 17, 3);
+        for (k = 0; k < 3; k++) {
+            c.fillStyle = k < st.to[i] ? L.dash.on : L.dash.off;
+            c.fillRect(scx + (k - 1) * L.dash.step - L.dash.w / 2, y0 + L.dash.cy - L.dash.h / 2, L.dash.w, L.dash.h);
         }
-        rbDrawLogo(c, st.uid[i], i === 0 ? px + 42.5 : px + side - 42.5, y0 + H / 2, 42, 72,
-              st.tla[i], 21, tc, "center", { font: RB_F.cbs, maxW: 72 });
+        // logo on the outside (even sizing) with the record under it
+        var lx = outer + dir * L.logo.dx;
+        rbDrawLogoFit(c, st.uid[i], lx, y0 + L.logo.cy, L.logo.w, L.logo.h, st.tla[i], 15, tc, { font: F, maxW: 70 }, L.logo.size);
+        c.save(); c.globalAlpha *= L.record.alpha;
+        rbCap(c, st.rec[i], lx, y0 + L.record.cy, L.record.capH, tc, "center", { font: F });
+        c.restore();
     }
-    var mx = x0 + side, K = RB_SB.tagK, tag = RB_SB.tagShown, topFull = H * 0.52, topH = tag ? topFull * K : 0;
+    // thin darker lines between the panels and the centre
+    c.fillStyle = L.sep.color;
+    c.fillRect(x0 + side - L.sep.w / 2, y0, L.sep.w, H);
+    c.fillRect(x0 + side + mid - L.sep.w / 2, y0, L.sep.w, H);
+    // centre: down & distance on top in the colour of the team with the ball
+    var mx = x0 + side, K = RB_SB.tagK, tag = RB_SB.tagShown, topFull = L.top.h, topH = tag ? topFull * K : 0;
     if (topH > 0.5) {
         var timeout = RB_SB.tagKindShown === "timeout";
         var bc = timeout ? "#c8102e" : rbPanelCol(st.uid[RB_SB.tagPoss === 1 ? 1 : 0]);
         c.save();
-        c.beginPath(); c.rect(mx, y0, mid, topH); c.clip();
-        var bg = c.createLinearGradient(0, y0, 0, y0 + topFull);
-        bg.addColorStop(0, rbShade(bc, 0.06)); bg.addColorStop(1, rbShade(bc, -0.06));
-        c.fillStyle = bg; c.fillRect(mx, y0, mid, topH);
-        rbRuns(c, rbOrdRuns(tag), mx + mid / 2, y0 + topH - topFull / 2, 15, rbTextOn(bc), "center", { font: RB_F.cbs, maxW: mid - 16 });
+        c.beginPath(); c.rect(mx + L.sep.w / 2, y0, mid - L.sep.w, topH); c.clip();
+        c.fillStyle = bc; c.fillRect(mx, y0, mid, topH);
+        var tm = /^(\d+)(ST|ND|RD|TH)(.*)$/.exec(String(tag));
+        var runs = tm ? [[tm[1], 1], [tm[2], L.top.small]].concat(tm[3] ? [[tm[3], 1]] : []) : [[String(tag), 1]];
+        rbRuns(c, runs, mx + mid / 2 + L.top.dx, y0 + topH - topFull + L.top.cy, L.top.capH, rbTextOn(bc), "center",
+               { font: F, sx: L.top.sx, maxW: mid - 12 });
         c.restore();
     }
-    c.fillStyle = "#0a0a0a"; c.fillRect(mx, y0 + topH, mid, H - topH);
-    var rowH = H - topH, rowCy = y0 + topH + rowH / 2, capH = 13.3 * (1 + (1 - (tag ? K : 0)) * 0.3);
-    var pcOn = RB_SB.pc >= 0 && tag && RB_SB.tagKindShown !== "timeout";
-    rbRuns(c, rbOrdRuns(rbOrd(st.qtr)), mx + 31, rowCy, capH, "#ffffff", "center", { font: RB_F.cbs });
-    c.fillStyle = "#6a6a6a"; c.fillRect(mx + 62.2, rowCy - Math.min(rowH * 0.33, 14), 1.6, Math.min(rowH * 0.66, 28));
-    rbCap(c, rbClock(st), pcOn ? mx + 102 : mx + 115, rowCy, capH, st.clockColor, "center", { font: RB_F.cbs });
-    if (pcOn) {
-        var bs = Math.min(29, rowH - 3), bxx = mx + mid - bs - 1.5, byy = rowCy - bs / 2;
-        c.fillStyle = "#050505"; c.fillRect(bxx, byy, bs, bs);
-        c.strokeStyle = RB_SB.pc <= 5 ? "#e0262b" : "#9e1b1f"; c.lineWidth = 2; c.strokeRect(bxx + 1, byy + 1, bs - 2, bs - 2);
-        rbCap(c, String(RB_SB.pc), bxx + bs / 2, rowCy, 11, RB_SB.pc <= 5 ? "#ff5a5a" : "#e4e4e4", "center", { font: RB_F.cbs });
-    }
+    // quarter | clock on black
+    c.fillStyle = L.black; c.fillRect(mx + L.sep.w / 2, y0 + topH, mid - L.sep.w, H - topH);
+    var rowH = H - topH, rowCy = y0 + topH + rowH / 2 + L.rowDy, grow = 1 + (1 - (tag ? K : 0)) * 0.3;
+    var qm = /^(\d)(ST|ND|RD|TH)$/.exec(rbOrd(st.qtr));
+    rbRuns(c, qm ? [[qm[1], 1], [qm[2], L.qtr.small]] : [[rbOrd(st.qtr), 1]], mx + L.qtr.dx, rowCy, L.qtr.capH * grow, L.qtr.color, "center",
+           { font: F, sx: L.qtr.sx });
+    var dh = Math.min(rowH * L.divider.hK, 40);
+    c.fillStyle = L.divider.color; c.fillRect(mx + L.divider.dx - L.divider.w / 2, rowCy - L.rowDy - dh / 2, L.divider.w, dh);
+    rbCap(c, rbClock(st), mx + L.clock.dx, rowCy, L.clock.capH * grow, st.clockColor === "#ffffff" ? L.clock.color : st.clockColor, "center",
+          { font: F, sx: L.clock.sx, maxW: mid - L.clock.dx + (mid - L.clock.dx) - 8 });
     c.restore();
 }
 
@@ -1129,7 +1434,7 @@ var RB_NBC = {
     outer: 322.95, curveW: 73.44,
     rim: { color: "rgba(215,240,232,0.5)", w: 3 },
     shadow: { color: "rgba(0,0,0,0.35)", blur: 4 },
-    logo: { dx: 252.5, cy: 483.6, w: 105, h: 46, alpha: 0.85 },
+    logo: { dx: 252.5, cy: 483.6, w: 112, h: 48, size: 40, alpha: 0.85, gap: 4 },   // size = even visual size
     name: { dx: 141.2, cy: 476.5, capH: 19.5, sx: 1.07, color: "rgba(255,255,255,0.94)" },
     seed: { gap: 2.34, cy: 471.25, capH: 9.35, sx: 0.917, color: "rgba(255,255,255,0.55)" },
     record: { dx: 141.7, cy: 493.5, capH: 8.5, sx: 1.06, color: "rgba(255,255,255,0.55)" },
@@ -1197,6 +1502,11 @@ function rbDrawNbc(c, st, now) {
     if (tagOn) bottoms[tagSide] = L.row1Bottom + (L.possBottom - L.row1Bottom) * Math.min(1, K);
     for (i = 0; i < 2; i++) {
         var p = rbPanelCol(st.uid[i]), dir = i === 0 ? -1 : 1;
+        // room for the logo between the outer end and the team name (+ seed), so long names never touch it
+        var nmW = Math.min(110, rbRunsWidth([[String(st.tla[i]), 1]], L.name.capH, L.name.sx, F));
+        var sd = st.seed ? st.seed[i] : 0;
+        if (sd) nmW += L.seed.gap + rbRunsWidth([[String(sd), 1]], L.seed.capH, L.seed.sx, F);
+        var logoW = Math.max(30, Math.min(L.logo.w, 2 * (L.logo.dx - (L.name.dx + nmW + L.logo.gap))));
         c.save();
         c.shadowColor = L.shadow.color; c.shadowBlur = L.shadow.blur * R;
         panel(i, bottoms[i]); c.fillStyle = p; c.fill();
@@ -1205,7 +1515,7 @@ function rbDrawNbc(c, st, now) {
         c.save();
         panel(i, bottoms[i]); c.clip();
         c.globalAlpha *= L.logo.alpha;
-        rbDrawLogoFit(c, st.uid[i], cx + dir * L.logo.dx, L.logo.cy, L.logo.w, L.logo.h, st.tla[i], 0.01, "rgba(0,0,0,0)", { font: F });
+        rbDrawLogoFit(c, st.uid[i], cx + dir * L.logo.dx, L.logo.cy, logoW, L.logo.h, st.tla[i], 0.01, "rgba(0,0,0,0)", { font: F }, L.logo.size);
         c.globalAlpha /= L.logo.alpha;
         panel(i, bottoms[i]); c.lineWidth = L.rim.w * 2; c.strokeStyle = L.rim.color; c.stroke();
         c.restore();
@@ -109362,8 +109672,9 @@ function _sb2(_dm, _em) {
 			}
 			;if ((yyGetBool(yyfnotequal(_dm._tb2, 5))) && (yyGetBool(yyfnotequal(_dm._tb2, 6)))) {
 					{
-							_9s(_dm, 29, _dm._tb2, 100, 132, 2, 2, 0, _dm._Db2, 1);
-							_9s(_dm, 29, _dm._tb2, 2302, 132, 2, 2, 0, _dm._Db2, 1);
+							_9s(_dm, 29, _dm._tb2, 100, 132, 2, 2, 0, rbEndzoneTint(_dm), 1);    // [RB mod] grass coloured endzones (was the team colour)
+							_9s(_dm, 29, _dm._tb2, 2302, 132, 2, 2, 0, rbEndzoneTint(_dm), 1);
+							try { rbDrawEndzones(_dm); rbDrawFieldLogo(_dm); } catch (err) {}   // [RB mod] endzone designs and the midfield logo
 					}
 			}
 			;var _Eb2 = _dm._qA;
