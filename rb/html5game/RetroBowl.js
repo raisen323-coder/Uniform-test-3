@@ -1023,7 +1023,10 @@ function rbSbScores(st) {
     }
     for (var i = 0; i < 2; i++) {
         var d = st.score[i] - RB_SB.prevScore[i];
-        if (d === 6 && !RB_SB.td) RB_SB.td = { team: i, t0: now, uid: st.uid[i], other: st.uid[1 - i], tla: st.tla[i] };
+        if (d === 6 && !RB_SB.td && !(RB_SB.tdLast && now - RB_SB.tdLast < 20000 && RB_SB.tdTeam === i)) {
+            RB_SB.td = { team: i, t0: now, uid: st.uid[i], other: st.uid[1 - i], tla: st.tla[i] };
+            RB_SB.tdLast = now; RB_SB.tdTeam = i;
+        }
     }
     if (RB_SB.testTD >= 0 && !RB_SB.td) {
         var tt = RB_SB.testTD; RB_SB.testTD = -1;
@@ -1033,9 +1036,9 @@ function rbSbScores(st) {
 }
 
 /* touchdown timeline, in ms from the score */
-var RB_TD = { boardIn: 260, boardDur: 260, lettersIn: 380, letterStep: 70, letterDur: 300,
-              logoIn: 820, logoDur: 380, exit: 2950, exitDur: 420,
-              reformStart: 3350, reformEnd: 3950 };
+var RB_TD = { boardIn: 1050, boardDur: 450, lettersIn: 1250, letterStep: 90, letterDur: 380,
+              logoIn: 2050, logoDur: 950, exit: 4850, exitDur: 500,
+              reformStart: 5400, reformEnd: 6600 };
 
 function rbSbUpdateRolls(now) {
     var st = RB_SB.st; if (!st) return;
@@ -1707,8 +1710,10 @@ function rbTdTube(dst, band, col, R, glow) {
     dst.drawImage(rbTdTint(rbTdErode(band, 0.55, R), rbShade(col, 0.62)), 0, 0);
 }
 
-var RB_TD_CAPH = 44, RB_TD_GAP = 5, RB_TD_PAD = 14, RB_TD_SX = 1.12;   // letters (layout units)
-var RB_TD_LOGO = 60, RB_TD_H = 86, RB_TD_SIDE = 16;                     // logo box, board height, side margins
+var RB_TD_CAPH = 84, RB_TD_SX = 1.12;                  // letter height (layout units; the scorebug is about 70 tall)
+var RB_TD_Q = RB_TD_CAPH / 44;                          // neon tube sizes were tuned at 44 tall and grow with the letters
+var RB_TD_GAP = 5 * RB_TD_Q, RB_TD_PAD = 14 * RB_TD_Q;  // gap between letters, room for the glow
+var RB_TD_LOGO = 96, RB_TD_H = 160, RB_TD_SIDE = 16 * RB_TD_Q;   // logo box, glow height, side margins
 /* the nine TOUCHDOWN letters as neon tubes, each in its own cell on one sheet */
 function rbTdNeonWord(colOut, colIn, R) {
     var word = "TOUCHDOWN", capH = RB_TD_CAPH, pad = RB_TD_PAD, fs = capH / rbCapK(), m = rbScratch();
@@ -1727,12 +1732,13 @@ function rbTdNeonWord(colOut, colIn, R) {
         c.save(); c.translate(cells[j].x0 + cells[j].w / 2, pad + capH); c.scale(RB_TD_SX, 1); c.fillText(word[j], 0, 0); c.restore();
     }
     var out = rbTdCanvas(S.width, S.height), o = out.getContext("2d");
-    o.save(); o.shadowColor = "rgba(0,0,0,0.6)"; o.shadowBlur = 6 * R;                  // soft shadow shaped like the letters
-    o.drawImage(rbTdTint(rbTdGrow(S, 2.5, R), "rgba(0,0,0,0.45)"), 0, 0); o.restore();
+    var q = RB_TD_Q;
+    o.save(); o.shadowColor = "rgba(0,0,0,0.6)"; o.shadowBlur = 6 * q * R;              // soft shadow shaped like the letters
+    o.drawImage(rbTdTint(rbTdGrow(S, 2.5 * q, R), "rgba(0,0,0,0.45)"), 0, 0); o.restore();
     o.drawImage(rbTdTint(S, rbHex(colIn, 0.1)), 0, 0);                                  // faint glass inside
-    rbTdTube(o, rbTdMinus(rbTdGrow(S, 1.3, R), rbTdErode(S, 1.3, R)), colOut, R, 9);     // outside tube, on the letter edge
-    var inner = rbTdErode(S, 4.0, R);
-    rbTdTube(o, rbTdMinus(inner, rbTdErode(inner, 2.2, R)), colIn, R, 7);               // inside tube
+    rbTdTube(o, rbTdMinus(rbTdGrow(S, 1.3 * q, R), rbTdErode(S, 1.3 * q, R)), colOut, R, 9 * q);    // outside tube, on the letter edge
+    var inner = rbTdErode(S, 4.0 * q, R);
+    rbTdTube(o, rbTdMinus(inner, rbTdErode(inner, 2.2 * q, R)), colIn, R, 7 * q);                  // inside tube
     return { cv: out, cells: cells, h: h, w: x };
 }
 /* the team logo wrapped in two neon wires (second colour hugging it, main colour outside) */
@@ -1741,15 +1747,15 @@ function rbTdNeonLogo(uid, colOut, colIn, R) {
     if (!img || !e) return null;
     var t = e.trim || { x: 0, y: 0, w: img.naturalWidth, h: img.naturalHeight, cov: 0.6 };
     var box = RB_TD_LOGO, s = Math.min(box / t.w, box / t.h, box * 0.8 / (Math.sqrt(t.w * t.h) * Math.pow(t.cov || 0.6, RB_LOGO_EVEN_K)));
-    var lw = t.w * s, lh = t.h * s, pad = 9, w = lw + pad * 2, h = lh + pad * 2;
+    var q = RB_TD_Q, lw = t.w * s, lh = t.h * s, pad = 9 * q, w = lw + pad * 2, h = lh + pad * 2;
     var M = rbTdCanvas(Math.ceil(w * R), Math.ceil(h * R)), mc = M.getContext("2d");
     mc.imageSmoothingEnabled = true; mc.imageSmoothingQuality = "high";
     mc.drawImage(img, t.x, t.y, t.w, t.h, pad * R, pad * R, lw * R, lh * R);
     var out = rbTdCanvas(M.width, M.height), o = out.getContext("2d");
-    o.save(); o.shadowColor = "rgba(0,0,0,0.6)"; o.shadowBlur = 6 * R;                  // soft shadow shaped like the logo
-    o.drawImage(rbTdTint(rbTdGrow(M, 5.4, R), "rgba(0,0,0,0.4)"), 0, 0); o.restore();
-    rbTdTube(o, rbTdMinus(rbTdGrow(M, 4.6, R), rbTdGrow(M, 3.1, R)), colOut, R, 9);     // outside wire
-    rbTdTube(o, rbTdMinus(rbTdGrow(M, 1.8, R), rbTdGrow(M, 0.5, R)), colIn, R, 6);      // inside wire
+    o.save(); o.shadowColor = "rgba(0,0,0,0.6)"; o.shadowBlur = 6 * q * R;              // soft shadow shaped like the logo
+    o.drawImage(rbTdTint(rbTdGrow(M, 5.4 * q, R), "rgba(0,0,0,0.4)"), 0, 0); o.restore();
+    rbTdTube(o, rbTdMinus(rbTdGrow(M, 4.6 * q, R), rbTdGrow(M, 3.1 * q, R)), colOut, R, 9 * q);    // outside wire
+    rbTdTube(o, rbTdMinus(rbTdGrow(M, 1.8 * q, R), rbTdGrow(M, 0.5 * q, R)), colIn, R, 6 * q);     // inside wire
     o.drawImage(M, 0, 0);
     return { cv: out, w: w, h: h };
 }
@@ -1831,21 +1837,23 @@ function rbTdPuzzle(snap, u) {
     return { pieces: pieces, cols: cols, rows: rows, cx: bx + bw / 2, cy: by + bh / 2 };
 }
 /* draw the pieces t ms into breaking apart (back = false) or coming back together (back = true) */
-var RB_TD_PZ = { spread: 140, delay: 38, fall: 440, drop: 150, drift: 26 };
+var RB_TD_PZ = { spread: 320, delay: 90, fall: 1000, drop: 170, drift: 30,     // breaking apart (slow)
+                 backDelay: 55, backFall: 560, close: 140 };                    // coming back together
 function rbTdDrawPieces(c, P, t, back, u, alpha) {
     var Z = RB_TD_PZ, mid = (P.cols - 1) / 2, maxRank = Math.ceil(mid) + 1;
-    var lastIn = (maxRank + 1) * Z.delay + Z.fall;
+    var dOut = Math.min(Z.delay, 700 / (maxRank + 1)), dIn = Math.min(Z.backDelay, 450 / (maxRank + 1));   // wide bugs: shorter stagger
+    var lastIn = (maxRank + 1) * dIn + Z.backFall;
     c.setTransform(1, 0, 0, 1, 0, 0);
     for (var i = 0; i < P.pieces.length; i++) {
         var pc = P.pieces[i], rank = Math.abs(pc.col - mid) + pc.row * 0.5;
         var sgn = pc.cx < P.cx ? -1 : 1, spread, f;
         if (!back) {                                          // seams open, then the middle goes first
             spread = rbEase(t / Z.spread);
-            f = rbClamp((t - Z.spread * 0.85 - rank * Z.delay) / Z.fall, 0, 1);
+            f = rbClamp((t - Z.spread * 0.85 - rank * dOut) / Z.fall, 0, 1);
         } else {                                              // the outside comes back first, then the seams close
-            var tin = rbClamp((t - (maxRank - rank) * Z.delay) / Z.fall, 0, 1);
+            var tin = rbClamp((t - (maxRank - rank) * dIn) / Z.backFall, 0, 1);
             f = 1 - rbEase(tin);
-            spread = 1 - rbEase((t - lastIn) / 120);
+            spread = 1 - rbEase((t - lastIn) / Z.close);
         }
         var g = f * f, a = back ? Math.min(1, (1 - f) * 1.8) : 1 - rbClamp((f - 0.4) / 0.6, 0, 1);
         if (a <= 0.01) continue;
@@ -1865,7 +1873,7 @@ function rbDrawTouchdown(c, td, e, now, u, cy) {
     var wordW = 0, j;
     for (j = 0; j < n; j++) wordW += Wd.cells[j].tw;
     wordW += RB_TD_GAP * (n - 1);
-    var logoW = A.logo ? A.logo.w : 0, gapL = 14;
+    var logoW = A.logo ? A.logo.w : 0, gapL = 14 * RB_TD_Q;
     var BW = wordW + 2 * (RB_TD_SIDE + (A.logo ? logoW + gapL : 0)), BH = RB_TD_H;
     var hum = 0.93 + 0.07 * Math.sin(e * 0.021) * Math.sin(e * 0.0047 + 1);
     // neon light spilling onto the field (no board behind the letters)
@@ -1900,9 +1908,9 @@ function rbDrawTouchdown(c, td, e, now, u, cy) {
     if (A.logo) {
         var lt = (e - T.logoIn) / T.logoDur;
         if (lt > 0) {
-            var ls = 1 + 0.9 * (1 - rbBack(Math.min(1, lt))), la = Math.min(1, lt * 3);
-            if (lt < 0.7) la *= [1, 0.3, 1, 1, 0.55, 1, 1][Math.floor(lt / 0.1)];
-            var lx = rbEase((e - T.exit) / 260);
+            var ls = 1 + 1.3 * (1 - rbBack(Math.min(1, lt))), la = Math.min(1, lt * 2.2);
+            if (lt < 0.75) la *= [1, 0.25, 1, 1, 0.5, 1, 0.8, 1, 1, 0.6, 1, 1, 1, 1, 1][Math.floor(lt / 0.05)];   // neon wire flickers on
+            var lx = rbEase((e - T.exit) / 420);
             if (lx > 0) { ls *= 1 - 0.7 * lx; la *= 1 - lx; }
             if (la > 0.01) {
                 for (var sd = -1; sd <= 1; sd += 2) {
@@ -1914,7 +1922,7 @@ function rbDrawTouchdown(c, td, e, now, u, cy) {
                     c.restore();
                 }
             }
-            var land = (e - T.logoIn - T.logoDur * 0.55) / 260;          // flash as the logos land
+            var land = (e - T.logoIn - T.logoDur * 0.55) / 420;          // flash as the logos land
             if (land > 0 && land < 1 && bo > 0.01) {
                 c.save();
                 c.globalCompositeOperation = "lighter";
@@ -2000,7 +2008,7 @@ function rbSbFrame() {
         if (!td.pz || td.key !== key) { td.key = key; td.snap = rbTdSnap(st, now, W, H, u, ox, oyBug); td.pz = rbTdPuzzle(td.snap, u); td.pz2 = null; }
         if (e >= RB_TD.reformStart && !td.pz2) td.pz2 = rbTdPuzzle(rbTdSnap(st, now, W, H, u, ox, oyBug), u);
         if (e < RB_TD.reformStart) rbTdDrawPieces(c, td.pz, e, false, u, RB_SB.vis);
-        var cyL = (td.pz.cy - oyBug) / u;                       // the board goes where the bug was
+        var cyL = Math.min((td.pz.cy - oyBug) / u, 540 - RB_TD_CAPH * 0.82);   // where the bug was, kept on screen
         c.setTransform(u, 0, 0, u, ox, oyBug);
         rbDrawTouchdown(c, td, e, now, u, cyL);
         c.globalAlpha = 1;
@@ -2016,6 +2024,42 @@ function rbSbFrame() {
    rbScorebugTestTouchdown(0)  plays the touchdown for the left team (1 = right team)
    rbScorebugSetStyle("fox")   switches the scorebug ("fox", "cbs", "nbc"; "random" goes back to random) */
 function rbScorebugTestTouchdown(team) { RB_SB.testTD = team ? 1 : 0; }
+
+/* The game's own black-and-yellow "Touchdown!!!" banner is replaced: the moment a touchdown is
+   scored (the play result the game shows the banner for), the scorebug touchdown starts for the
+   scoring team, and the game's banner is left blank. The banner still runs for its usual time
+   (it just draws nothing), so the game's own timing doesn't change. */
+function rbTouchdownNow(dm) {
+    if (!dm || !dm._My || !dm._fE1 || !RB_SB.st) return;
+    var i = +dm._Mo === 1 ? 1 : 0, t = dm._My[i], now = Date.now();
+    if (!t || RB_SB.td) return;
+    RB_SB.td = { team: i, t0: now, uid: _5n(t, "uid"), other: _5n(dm._My[1 - i], "uid"), tla: String(_5n(t, "tla")).replace(/\./g, "") };
+    RB_SB.tdLast = now; RB_SB.tdTeam = i;
+    RB_SB.prevScore = [Math.round(+dm._fE1[0] || 0), Math.round(+dm._fE1[1] || 0)];   // the 6 points are already on
+}
+function rbTextPopups() {                                // the game's text pop-ups (object 107)
+    var out = [];
+    try { var L = _Qm(107); for (var k in L) if (L.hasOwnProperty(k) && L[k]) out.push(L[k]); } catch (e) {}
+    return out;
+}
+(function () {
+    if (typeof _Rv1 !== "function") return;
+    var playResult = _Rv1;
+    _Rv1 = function (dm, em, res) {
+        if (+res !== 6) return playResult.apply(this, arguments);
+        var before = rbTextPopups();
+        try { rbTouchdownNow(dm); } catch (err) {}
+        var out = playResult.apply(this, arguments);
+        try {
+            var after = rbTextPopups();
+            for (var i = 0; i < after.length; i++) {
+                if (before.indexOf(after[i]) >= 0) continue;
+                after[i]._Vm = ""; after[i]._eK1 = ""; after[i]._5t = false;   // blank banner: draws nothing
+            }
+        } catch (err) {}
+        return out;
+    };
+})();
 function rbScorebugSetStyle(s) {
     var i = typeof s === "number" ? s : RB_SB_STYLES.indexOf(String(s).toLowerCase());
     RB_SB.forceStyle = (i >= 0 && i < 3) ? i : -1;
