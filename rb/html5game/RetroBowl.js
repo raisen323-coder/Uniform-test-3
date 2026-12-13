@@ -811,6 +811,61 @@ function rbDrawEndzones(dm) {
     if (r && r.spr >= 0) _9s(dm, r.spr, 0, 2402, 301, 0.5, 0.5, 180, 16777215, RB_ENDZONE_ALPHA);   // right endzone (x 2302-2502), turned around
 }
 
+/* ---------- NFL shields in place of the game's "RB" marks at the 25-yard lines ---------- */
+var RB_SHIELD_ALPHA = 0.6;              // 1 = solid paint, 0 = invisible
+var RB_SHIELD_H = 44;                   // shield height, in field units (the "RB" marks are 34 tall)
+/* The four "RB" marks are painted into the turf art (spr_field, same spots on the normal, rain, snow
+   and dome fields). Each is covered with the turf from 10 yards nearer midfield, so the stripes and
+   lines match, then the shield goes on top.
+   [patch x, patch y (turf pixels), copy from dx, shield turned round: the top ones face the far side] */
+var RB_RB_MARKS = [[376, 35, 100, 180], [376, 175, 100, 0], [876, 35, -100, 180], [876, 175, -100, 0]];
+var RB_MARK_W = 48, RB_MARK_H = 24;
+var RB_TURF_PATCH = {};                 // field style -> [game sprite per mark]
+var RB_SHIELD_SPR = null;               // { spr, k } the NFL shield
+
+function rbTurfPatches(dm) {
+    var f = dm._tb2 | 0;
+    if (f > 4) return null;             // the Retro Bowl final and practice fields have no marks
+    if (RB_TURF_PATCH[f] !== undefined) return RB_TURF_PATCH[f];
+    var out = null;
+    try {
+        var t = _0Z2._c1[1]._1Y2[f];
+        out = RB_RB_MARKS.map(function (m) {
+            var cv = document.createElement("canvas"); cv.width = RB_MARK_W; cv.height = RB_MARK_H;
+            cv.getContext("2d").drawImage(t._8Y2, t.x + m[0] + m[2], t.y + m[1], RB_MARK_W, RB_MARK_H, 0, 0, RB_MARK_W, RB_MARK_H);
+            return rbSpriteFromCanvas(cv, "rb_turf_patch_" + f + "_" + m[0] + "_" + m[1]);
+        });
+    } catch (err) { out = null; }
+    RB_TURF_PATCH[f] = out;
+    return out;
+}
+
+function rbShieldSprite() {
+    if (RB_SHIELD_SPR) return RB_SHIELD_SPR;
+    var img = rbGetLeagueLogo("nfl");
+    if (!img) return null;              // still loading (or didn't load: the marks are just turf then)
+    try {
+        var h = Math.round(RB_SHIELD_H * 2), w = Math.round(h * img.naturalWidth / img.naturalHeight);   // 2x, for sharp scaling
+        var cv = document.createElement("canvas"); cv.width = w; cv.height = h;
+        var g = cv.getContext("2d"); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "high";
+        g.drawImage(img, 0, 0, w, h);
+        RB_SHIELD_SPR = { spr: rbSpriteFromCanvas(cv, "rb_nfl_shield"), k: 0.5 };
+    } catch (err) { RB_SHIELD_SPR = { spr: -1 }; }
+    return RB_SHIELD_SPR;
+}
+
+/* Cover the four "RB" marks with turf and paint an NFL shield on each, a little see-through. */
+function rbDrawFieldShields(dm) {
+    var p = rbTurfPatches(dm);
+    if (!p) return;
+    var sh = rbShieldSprite();
+    for (var i = 0; i < RB_RB_MARKS.length; i++) {
+        var m = RB_RB_MARKS[i], cx = 2 * (m[0] + RB_MARK_W / 2), cy = 66 + 2 * (m[1] + RB_MARK_H / 2);
+        if (p[i] >= 0) _9s(dm, p[i], 0, cx, cy, 2, 2, 0, 16777215, 1);
+        if (sh && sh.spr >= 0) _9s(dm, sh.spr, 0, cx, cy, sh.k, sh.k, m[3], 16777215, RB_SHIELD_ALPHA);
+    }
+}
+
 /* Draw the logo first, then the player on top of it. */
 (function () {
     if (typeof _2a !== "function") return;
@@ -978,9 +1033,9 @@ function rbSbScores(st) {
 }
 
 /* touchdown timeline, in ms from the score */
-var RB_TD = { bugOut: 240, frostIn: 280, lettersIn: 140, letterStep: 48, letterDur: 360,
-              abbrIn: 760, abbrDur: 440, exit: 2750, exitDur: 400, frostOut: 2950, frostOutDur: 320,
-              reformStart: 3050, reformEnd: 3450 };
+var RB_TD = { boardIn: 260, boardDur: 260, lettersIn: 380, letterStep: 70, letterDur: 300,
+              logoIn: 820, logoDur: 380, exit: 2950, exitDur: 420,
+              reformStart: 3350, reformEnd: 3950 };
 
 function rbSbUpdateRolls(now) {
     var st = RB_SB.st; if (!st) return;
@@ -1588,10 +1643,11 @@ function rbDrawNbc(c, st, now) {
 }
 
 /* ---------- touchdown sequence ----------
-   A frosted-glass wash comes over the field, TOUCHDOWN slams in letter by letter as huge glass
-   letters in the scoring team's colours, then the team's abbreviation lands across the middle
-   like a logo, with a light sweep and sparkles. Then it all bursts apart and the scorebug
-   slides back in with the new score. */
+   The scorebug splits into jigsaw pieces that drop away, and a neon TOUCHDOWN board about the size
+   of the scorebug opens where it was. The letters pop on from the H outward as two-colour neon
+   tubes (the team's main colour outside, its second colour inside), and the team logo lands at both
+   ends wrapped in the same neon wire. Then the letters fold back into the middle, the board closes,
+   and the pieces come back up and lock together with the new score. */
 function rbEase(t) { t = Math.max(0, Math.min(1, t)); return 1 - Math.pow(1 - t, 3); }
 function rbBack(t) { t = Math.max(0, Math.min(1, t)); var s = 1.7; t -= 1; return t * t * ((s + 1) * t + s) + 1; }
 
@@ -1604,112 +1660,6 @@ function rbTdGrow(M, rad, R) {
     c.drawImage(M, 0, 0);
     return T;
 }
-/* paint a silhouette (base colour/gradient, then decoration on top of it only) and stamp it onto dst */
-function rbTdPaint(dst, M, base, deco, shadow, R) {
-    var T = rbTdCanvas(M.width, M.height), c = T.getContext("2d");
-    c.drawImage(M, 0, 0);
-    c.globalCompositeOperation = "source-in";
-    if (typeof base === "function") base(c, T.width, T.height); else { c.fillStyle = base; c.fillRect(0, 0, T.width, T.height); }
-    if (deco) { c.globalCompositeOperation = "source-atop"; deco(c, T.width, T.height); }
-    dst.save();
-    if (shadow) { dst.shadowColor = shadow; dst.shadowBlur = 12 * R; dst.shadowOffsetY = 4 * R; }
-    dst.drawImage(T, 0, 0);
-    dst.restore();
-}
-function rbTdRand(seed) { var s = Math.abs(Math.round(seed)) % 233280; return function () { s = (s * 9301 + 49297) % 233280; return s / 233280; }; }
-function rbTdGlitterTile(tint, R) {
-    var n = Math.max(24, Math.round(40 * R)), cv = rbTdCanvas(n, n), c = cv.getContext("2d"), rnd = rbTdRand(4242);
-    var step = Math.max(2, 3.2 * R);
-    for (var y = 0; y < n; y += step) for (var x = 0; x < n; x += step) {
-        var r = rnd();
-        if (r < 0.55) continue;
-        c.fillStyle = r > 0.93 ? "rgba(255,255,255,0.9)" : rbHex(rbShade(tint, 0.7), 0.2 + rnd() * 0.45);
-        var d = Math.max(1, (0.5 + rnd() * 0.9) * R);
-        c.fillRect(Math.floor(x + rnd() * step * 0.4), Math.floor(y + rnd() * step * 0.4), d, d);
-    }
-    return cv;
-}
-function rbTdDotTile(step, color) {
-    var s = Math.max(3, Math.round(step)), cv = rbTdCanvas(s, s * 2), c = cv.getContext("2d");
-    c.fillStyle = color;
-    var pts = [[s / 2, s / 2], [0, s * 1.5], [s, s * 1.5]];
-    for (var i = 0; i < pts.length; i++) { c.beginPath(); c.arc(pts[i][0], pts[i][1], s * 0.34, 0, Math.PI * 2); c.fill(); }
-    return cv;
-}
-
-/* all nine TOUCHDOWN letters on one sheet: dark edge, chrome rim, dark glass face with glitter */
-function rbTdLetters(capH, sx, pad, p, tint, R) {
-    var word = "TOUCHDOWN", fs = capH / rbCapK(), m = rbScratch();
-    m.font = fs.toFixed(2) + "px " + RB_SB_FONT;
-    var cells = [], x = 0, h = capH + pad * 2;
-    for (var i = 0; i < word.length; i++) {
-        var tw = m.measureText(word[i]).width * sx, w = tw + pad * 2;
-        cells.push({ ch: word[i], tw: tw, w: w, x0: x });
-        x += w;
-    }
-    var S = rbTdCanvas(Math.ceil(x * R), Math.ceil(h * R)), c = S.getContext("2d");
-    c.scale(R, R);
-    c.font = fs.toFixed(2) + "px " + RB_SB_FONT;
-    c.textAlign = "center"; c.textBaseline = "alphabetic"; c.fillStyle = "#ffffff";
-    for (var j = 0; j < cells.length; j++) {
-        c.save(); c.translate(cells[j].x0 + cells[j].w / 2, pad + capH); c.scale(sx, 1); c.fillText(cells[j].ch, 0, 0); c.restore();
-    }
-    var g1 = rbTdGrow(S, 1.0, R), g2 = rbTdGrow(g1, 1.0, R), g3 = rbTdGrow(g2, 3.2, R), g4 = rbTdGrow(g3, 3.0, R);
-    var out = rbTdCanvas(S.width, S.height), oc = out.getContext("2d");
-    var top = pad * R, bot = (pad + capH) * R;
-    rbTdPaint(oc, g4, rbShade(p, -0.68), null, "rgba(0,0,0,0.5)", R);
-    rbTdPaint(oc, g3, function (cc, w, hh) {
-        var g = cc.createLinearGradient(0, top - 8 * R, 0, bot + 8 * R);
-        g.addColorStop(0, "#ffffff"); g.addColorStop(0.16, rbShade(tint, 0.62)); g.addColorStop(0.42, "#ffffff");
-        g.addColorStop(0.55, rbShade(tint, 0.38)); g.addColorStop(0.8, rbShade(tint, 0.72)); g.addColorStop(1, "#ffffff");
-        cc.fillStyle = g; cc.fillRect(0, 0, w, hh);
-    }, null, null, R);
-    rbTdPaint(oc, g2, rbShade(p, -0.55), null, null, R);
-    rbTdPaint(oc, g1, rbHex(rbShade(tint, 0.75), 0.95), null, null, R);
-    var tile = rbTdGlitterTile(tint, R);
-    rbTdPaint(oc, S, function (cc, w, hh) {
-        var g = cc.createLinearGradient(0, top, 0, bot);
-        g.addColorStop(0, rbShade(p, -0.6)); g.addColorStop(0.5, rbShade(p, -0.15)); g.addColorStop(1, rbShade(p, -0.5));
-        cc.fillStyle = g; cc.fillRect(0, 0, w, hh);
-    }, function (cc, w, hh) {
-        cc.fillStyle = cc.createPattern(tile, "repeat"); cc.fillRect(0, 0, w, hh);
-        var gl = cc.createLinearGradient(0, top, 0, top + capH * 0.5 * R);
-        gl.addColorStop(0, "rgba(255,255,255,0.3)"); gl.addColorStop(1, "rgba(255,255,255,0)");
-        cc.fillStyle = gl; cc.fillRect(0, 0, w, top + capH * 0.5 * R);
-    }, null, R);
-    return { cv: out, cells: cells, h: h, R: R };
-}
-/* ---------- LED team abbreviation for the touchdown ----------
-   The abbreviation, in the team-style font, made of LEDs: main team colour inside, second team
-   colour around the edge (Buffalo = blue with a red edge), on a dark LED board. */
-function rbLedColor(hex) {                                 // a team colour at full LED brightness
-    var n = parseInt(String(hex).replace("#", ""), 16), r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
-    var mx = Math.max(r, g, b), mn = Math.min(r, g, b);
-    if (mx < 40) return null;                               // black can't be an LED colour
-    if ((mx - mn) / mx < 0.16) return "#eef3ff";           // grey / silver / white -> white LEDs
-    var k = 255 / mx;
-    return "#" + ((1 << 24) | (Math.round(r * k) << 16) | (Math.round(g * k) << 8) | Math.round(b * k)).toString(16).slice(1);
-}
-function rbLedPair(uid) {
-    var col = rbCol(uid), a = rbLedColor(col.p), b = rbLedColor(col.s);
-    if (!a) { a = b || "#eef3ff"; b = "#eef3ff"; }          // black teams: second colour inside, white edge
-    if (!b || rbColDist(a, b) < 110) b = a === "#eef3ff" ? "#8f9bab" : "#eef3ff";
-    return { body: a, ring: b };
-}
-function rbLedDot(color, d) {                              // one lit LED, d = diameter in device px
-    var s = Math.max(3, Math.ceil(d)), cv = rbTdCanvas(s, s), c = cv.getContext("2d"), h = s / 2;
-    var g = c.createRadialGradient(h - s * 0.1, h - s * 0.12, 0, h, h, h);
-    g.addColorStop(0, "#ffffff"); g.addColorStop(0.3, rbShade(color, 0.5)); g.addColorStop(0.68, color); g.addColorStop(1, rbHex(color, 0));
-    c.fillStyle = g; c.beginPath(); c.arc(h, h, h, 0, Math.PI * 2); c.fill();
-    return cv;
-}
-function rbLedOff(d) {                                     // an unlit LED
-    var s = Math.max(3, Math.ceil(d)), cv = rbTdCanvas(s, s), c = cv.getContext("2d"), h = s / 2;
-    var g = c.createRadialGradient(h - s * 0.12, h - s * 0.15, 0, h, h, h * 0.8);
-    g.addColorStop(0, "#2a313d"); g.addColorStop(0.7, "#151a23"); g.addColorStop(1, "rgba(14,18,25,0)");
-    c.fillStyle = g; c.beginPath(); c.arc(h, h, h * 0.8, 0, Math.PI * 2); c.fill();
-    return cv;
-}
 /* the silhouette shrunk inward by rad (layout units) */
 function rbTdErode(M, rad, R) {
     var inv = rbTdCanvas(M.width, M.height), ic = inv.getContext("2d");
@@ -1720,348 +1670,262 @@ function rbTdErode(M, rad, R) {
     oc.globalCompositeOperation = "destination-out"; oc.drawImage(g, 0, 0);
     return out;
 }
-function rbTdLed(tla, uid, capH, R) {
-    var tf = rbTeamFont(uid), pair = rbLedPair(uid), col = rbCol(uid);
-    var P = 5.6, pad = 26, font = tf.font, k = rbCapK(font), m = rbScratch();
-    m.font = (capH / k).toFixed(2) + "px " + font;
-    var natural = m.measureText(tla).width * tf.sx + Math.abs(tf.skew) * capH;
-    if (natural > 560) capH *= 560 / natural;
-    var fs = capH / k;
-    m.font = fs.toFixed(2) + "px " + font;
-    var tw = m.measureText(tla).width * tf.sx, w = tw + Math.abs(tf.skew) * capH + pad * 2, h = capH + pad * 2;
-    var S = rbTdCanvas(Math.ceil(w * R), Math.ceil(h * R)), c = S.getContext("2d");
-    c.scale(R, R);
-    c.translate(w / 2 + tf.skew * capH / 2, pad + capH);
-    if (tf.skew) c.transform(1, 0, tf.skew, 1, 0, 0);
-    c.scale(tf.sx, 1);
-    c.font = fs.toFixed(2) + "px " + font;
-    c.textAlign = "center"; c.textBaseline = "alphabetic"; c.fillStyle = "#ffffff";
-    c.fillText(tla, 0, 0);
-    // edge band (half inside, half outside the letters), board and housing
-    var core = rbTdErode(S, 4.2, R), ring = rbTdGrow(S, 3.0, R);
-    var board = rbTdGrow(ring, 3.6, R), rim = rbTdGrow(board, 2.2, R), outer = rbTdGrow(rim, 2.4, R);
-    var edge = rbLum(col.p) < 0.09 ? col.s : col.p, Wd = S.width, Hd = S.height;
-    var B = rbTdCanvas(Wd, Hd), bc = B.getContext("2d");
-    rbTdPaint(bc, outer, "#05070b", null, "rgba(0,0,0,0.6)", R);
-    rbTdPaint(bc, rim, function (cc, ww, hh) {
-        var g = cc.createLinearGradient(0, 0, 0, hh);
-        g.addColorStop(0, rbShade(edge, 0.55)); g.addColorStop(0.45, edge); g.addColorStop(0.55, rbShade(edge, -0.3)); g.addColorStop(1, rbShade(edge, 0.25));
-        cc.fillStyle = g; cc.fillRect(0, 0, ww, hh);
-    }, null, null, R);
-    rbTdPaint(bc, board, function (cc, ww, hh) {
-        var g = cc.createLinearGradient(0, 0, 0, hh);
-        g.addColorStop(0, "#0d1118"); g.addColorStop(1, "#05070b");
-        cc.fillStyle = g; cc.fillRect(0, 0, ww, hh);
-    }, null, null, R);
-    // which grid spots are lit, and in which colour
-    var dS = core.getContext("2d").getImageData(0, 0, Wd, Hd).data;
-    var dR = ring.getContext("2d").getImageData(0, 0, Wd, Hd).data;
-    var dB = board.getContext("2d").getImageData(0, 0, Wd, Hd).data;
-    var alphaAt = function (d, x, y) {
-        var xi = Math.round(x * R), yi = Math.round(y * R);
-        if (xi < 0 || yi < 0 || xi >= Wd || yi >= Hd) return 0;
-        return d[(yi * Wd + xi) * 4 + 3];
-    };
-    var dotD = P * 0.92 * R, onB = rbLedDot(pair.body, dotD), onR = rbLedDot(pair.ring, dotD), onW = rbLedDot("#ffffff", dotD), off = rbLedOff(dotD);
-    var L = rbTdCanvas(Wd, Hd), lc = L.getContext("2d");
-    var Wh = rbTdCanvas(Wd, Hd), wc = Wh.getContext("2d");
-    var gs = 4, G = rbTdCanvas(Math.ceil(Wd / gs), Math.ceil(Hd / gs)), gc = G.getContext("2d");
-    var cols = Math.floor((w - 8) / P), rows = Math.floor((h - 8) / P);
-    var ox = (w - (cols - 1) * P) / 2, oy = (h - (rows - 1) * P) / 2, lit = 0;
-    for (var r = 0; r < rows; r++) for (var q = 0; q < cols; q++) {
-        var x = ox + q * P, y = oy + r * P, dx = x * R - dotD / 2, dy = y * R - dotD / 2;
-        if (alphaAt(dS, x, y) > 110 || alphaAt(dR, x, y) > 110) {
-            var body = alphaAt(dS, x, y) > 110, colr = body ? pair.body : pair.ring;
-            bc.drawImage(off, dx, dy);
-            lc.drawImage(body ? onB : onR, dx, dy);
-            wc.drawImage(onW, dx, dy);
-            gc.fillStyle = colr; gc.beginPath(); gc.arc(x * R / gs, y * R / gs, P * 0.85 * R / gs, 0, Math.PI * 2); gc.fill();
-            lit++;
-        } else if (alphaAt(dB, x, y) > 110) {
-            bc.drawImage(off, dx, dy);
-        }
-    }
-    return { board: B, leds: L, white: Wh, glow: G, w: w, h: h, body: pair.body, ring: pair.ring, lit: lit, P: P, R: R };
+function rbTdMinus(A, B) {
+    var T = rbTdCanvas(A.width, A.height), c = T.getContext("2d");
+    c.drawImage(A, 0, 0); c.globalCompositeOperation = "destination-out"; c.drawImage(B, 0, 0);
+    return T;
 }
-/* this frame's LED picture: LEDs power on from the middle, then white chase lights march across */
-function rbTdLedFrame(A, e, onT) {
-    var Wd = A.board.width, Hd = A.board.height;
-    var F = RB_SB.ledF || (RB_SB.ledF = rbTdCanvas(Wd, Hd)), T2 = RB_SB.ledT || (RB_SB.ledT = rbTdCanvas(Wd, Hd));
-    if (F.width !== Wd || F.height !== Hd) { F.width = Wd; F.height = Hd; T2.width = Wd; T2.height = Hd; }
-    var f = F.getContext("2d"), t2 = T2.getContext("2d");
-    f.setTransform(1, 0, 0, 1, 0, 0); f.globalAlpha = 1; f.globalCompositeOperation = "source-over";
-    f.clearRect(0, 0, Wd, Hd);
-    var rev = rbClamp((e - onT) / 420, 0, 1);
-    if (rev > 0) {
-        f.drawImage(A.leds, 0, 0);
-        // chase lights: diagonal white bands moving left to right
-        t2.setTransform(1, 0, 0, 1, 0, 0); t2.globalAlpha = 1; t2.globalCompositeOperation = "source-over";
-        t2.clearRect(0, 0, Wd, Hd);
-        var period = Wd * 0.42, bandW = period * 0.22, off = ((e - onT) * 0.0011 * Wd) % period;
-        t2.save();
-        t2.transform(1, 0, -0.45, 1, Hd * 0.45, 0);
-        for (var x = off - period; x < Wd + period; x += period) {
-            var g = t2.createLinearGradient(x - bandW, 0, x + bandW, 0);
-            g.addColorStop(0, "rgba(0,0,0,0)"); g.addColorStop(0.5, "rgba(0,0,0,1)"); g.addColorStop(1, "rgba(0,0,0,0)");
-            t2.fillStyle = g; t2.fillRect(x - bandW, 0, bandW * 2, Hd);
-        }
-        t2.restore();
-        t2.globalCompositeOperation = "source-in";              // white LEDs only where the bands are
-        t2.drawImage(A.white, 0, 0);
-        t2.globalCompositeOperation = "source-over";
-        f.globalAlpha = 0.8;
-        f.drawImage(T2, 0, 0);
-        f.globalAlpha = 1;
-        if (rev < 1) {                                          // power on from the middle outward
-            f.globalCompositeOperation = "destination-in";
-            var maxR = Math.sqrt(Wd * Wd + Hd * Hd) / 2, r1 = maxR * rev * 1.25;
-            var rg = f.createRadialGradient(Wd / 2, Hd / 2, Math.max(0, r1 - maxR * 0.25), Wd / 2, Hd / 2, Math.max(1, r1));
-            rg.addColorStop(0, "rgba(0,0,0,1)"); rg.addColorStop(1, "rgba(0,0,0,0)");
-            f.fillStyle = rg; f.fillRect(0, 0, Wd, Hd);
-        }
-    }
-    f.globalCompositeOperation = "destination-over";
-    f.drawImage(A.board, 0, 0);
-    f.globalCompositeOperation = "source-over";
-    return { cv: F, rev: rev };
+function rbTdTint(M, col) {
+    var T = rbTdCanvas(M.width, M.height), c = T.getContext("2d");
+    c.drawImage(M, 0, 0); c.globalCompositeOperation = "source-in"; c.fillStyle = col; c.fillRect(0, 0, T.width, T.height);
+    return T;
+}
+function rbTdRand(seed) { var s = Math.abs(Math.round(seed)) % 233280; return function () { s = (s * 9301 + 49297) % 233280; return s / 233280; }; }
+
+/* team colours as neon: full brightness, black can't glow */
+function rbLedColor(hex) {
+    var n = parseInt(String(hex).replace("#", ""), 16), r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+    var mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+    if (mx < 40) return null;                               // black can't be a neon colour
+    if ((mx - mn) / mx < 0.16) return "#eef3ff";           // grey / silver / white -> white neon
+    var k = 255 / mx;
+    return "#" + ((1 << 24) | (Math.round(r * k) << 16) | (Math.round(g * k) << 8) | Math.round(b * k)).toString(16).slice(1);
+}
+/* outside tube = main team colour, inside tube = second colour (Buffalo: blue outside, red inside) */
+function rbLedPair(uid) {
+    var col = rbCol(uid), a = rbLedColor(col.p), b = rbLedColor(col.s);
+    if (!a) { a = b || "#eef3ff"; b = "#eef3ff"; }          // black teams: second colour outside, white inside
+    if (!b || rbColDist(a, b) < 110) b = a === "#eef3ff" ? "#8f9bab" : "#eef3ff";
+    return { body: a, ring: b };
+}
+/* one neon tube from a band-shaped mask: a soft glow, the coloured glass, a white-hot core */
+function rbTdTube(dst, band, col, R, glow) {
+    var T = rbTdTint(band, col);
+    dst.save(); dst.shadowColor = col; dst.shadowBlur = glow * R;
+    dst.drawImage(T, 0, 0); dst.drawImage(T, 0, 0);
+    dst.restore();
+    dst.drawImage(rbTdTint(rbTdErode(band, 0.55, R), rbShade(col, 0.62)), 0, 0);
 }
 
-var RB_TD_CAPH = 128, RB_TD_GAP = 15, RB_TD_PAD = 18;
+var RB_TD_CAPH = 44, RB_TD_GAP = 5, RB_TD_PAD = 14, RB_TD_SX = 1.12;   // letters (layout units)
+var RB_TD_LOGO = 60, RB_TD_H = 86, RB_TD_SIDE = 16;                     // logo box, board height, side margins
+/* the nine TOUCHDOWN letters as neon tubes, each in its own cell on one sheet */
+function rbTdNeonWord(colOut, colIn, R) {
+    var word = "TOUCHDOWN", capH = RB_TD_CAPH, pad = RB_TD_PAD, fs = capH / rbCapK(), m = rbScratch();
+    m.font = fs.toFixed(2) + "px " + RB_SB_FONT;
+    var cells = [], x = 0, h = capH + pad * 2;
+    for (var i = 0; i < word.length; i++) {
+        var tw = m.measureText(word[i]).width * RB_TD_SX, w = tw + pad * 2;
+        cells.push({ tw: tw, w: w, x0: x });
+        x += w;
+    }
+    var S = rbTdCanvas(Math.ceil(x * R), Math.ceil(h * R)), c = S.getContext("2d");
+    c.scale(R, R);
+    c.font = fs.toFixed(2) + "px " + RB_SB_FONT;
+    c.textAlign = "center"; c.textBaseline = "alphabetic"; c.fillStyle = "#ffffff";
+    for (var j = 0; j < cells.length; j++) {
+        c.save(); c.translate(cells[j].x0 + cells[j].w / 2, pad + capH); c.scale(RB_TD_SX, 1); c.fillText(word[j], 0, 0); c.restore();
+    }
+    var out = rbTdCanvas(S.width, S.height), o = out.getContext("2d");
+    o.save(); o.shadowColor = "rgba(0,0,0,0.6)"; o.shadowBlur = 6 * R;                  // soft shadow shaped like the letters
+    o.drawImage(rbTdTint(rbTdGrow(S, 2.5, R), "rgba(0,0,0,0.45)"), 0, 0); o.restore();
+    o.drawImage(rbTdTint(S, rbHex(colIn, 0.1)), 0, 0);                                  // faint glass inside
+    rbTdTube(o, rbTdMinus(rbTdGrow(S, 1.3, R), rbTdErode(S, 1.3, R)), colOut, R, 9);     // outside tube, on the letter edge
+    var inner = rbTdErode(S, 4.0, R);
+    rbTdTube(o, rbTdMinus(inner, rbTdErode(inner, 2.2, R)), colIn, R, 7);               // inside tube
+    return { cv: out, cells: cells, h: h, w: x };
+}
+/* the team logo wrapped in two neon wires (second colour hugging it, main colour outside) */
+function rbTdNeonLogo(uid, colOut, colIn, R) {
+    var img = rbGetLogo(uid), e = RB_LOGO_IMG[String(uid)];
+    if (!img || !e) return null;
+    var t = e.trim || { x: 0, y: 0, w: img.naturalWidth, h: img.naturalHeight, cov: 0.6 };
+    var box = RB_TD_LOGO, s = Math.min(box / t.w, box / t.h, box * 0.8 / (Math.sqrt(t.w * t.h) * Math.pow(t.cov || 0.6, RB_LOGO_EVEN_K)));
+    var lw = t.w * s, lh = t.h * s, pad = 9, w = lw + pad * 2, h = lh + pad * 2;
+    var M = rbTdCanvas(Math.ceil(w * R), Math.ceil(h * R)), mc = M.getContext("2d");
+    mc.imageSmoothingEnabled = true; mc.imageSmoothingQuality = "high";
+    mc.drawImage(img, t.x, t.y, t.w, t.h, pad * R, pad * R, lw * R, lh * R);
+    var out = rbTdCanvas(M.width, M.height), o = out.getContext("2d");
+    o.save(); o.shadowColor = "rgba(0,0,0,0.6)"; o.shadowBlur = 6 * R;                  // soft shadow shaped like the logo
+    o.drawImage(rbTdTint(rbTdGrow(M, 5.4, R), "rgba(0,0,0,0.4)"), 0, 0); o.restore();
+    rbTdTube(o, rbTdMinus(rbTdGrow(M, 4.6, R), rbTdGrow(M, 3.1, R)), colOut, R, 9);     // outside wire
+    rbTdTube(o, rbTdMinus(rbTdGrow(M, 1.8, R), rbTdGrow(M, 0.5, R)), colIn, R, 6);      // inside wire
+    o.drawImage(M, 0, 0);
+    return { cv: out, w: w, h: h };
+}
 /* the pictures for one team's touchdown, made once and kept (built ahead of time at kickoff) */
-function rbTdAssets(uid, tla, R) {
-    var key = uid + "|" + tla + "|" + R.toFixed(3) + "|" + rbFontKey();
+function rbTdAssets(uid, R) {
+    var key = uid + "|" + R.toFixed(3) + "|" + rbFontKey() + "|" + (rbGetLogo(uid) ? 1 : 0);
     var cache = RB_SB.tdCache || (RB_SB.tdCache = {}), order = RB_SB.tdOrder || (RB_SB.tdOrder = []);
     if (cache[key]) return cache[key];
-    var col = rbCol(uid), p = col.p, s = col.s, tint = rbLum(p) < 0.09 ? s : p;
-    var m = rbScratch(), word = "TOUCHDOWN", total = 0;
-    m.font = (RB_TD_CAPH / rbCapK()).toFixed(2) + "px " + RB_SB_FONT;
-    for (var i = 0; i < word.length; i++) total += m.measureText(word[i]).width;
-    var sx = rbClamp((910 - RB_TD_GAP * (word.length - 1) - 24) / total, 1, 2.1);
-    var a = { letters: rbTdLetters(RB_TD_CAPH, sx, RB_TD_PAD, p, tint, R), abbr: rbTdLed(String(tla || ""), uid, 156, R), tint: tint };
+    var pair = rbLedPair(uid);
+    var a = { word: rbTdNeonWord(pair.body, pair.ring, R), logo: rbTdNeonLogo(uid, pair.body, pair.ring, R), out: pair.body, inn: pair.ring };
     cache[key] = a; order.push(key);
     while (order.length > 4) delete cache[order.shift()];
     return a;
 }
 function rbTdPrebuild(st) {
     var R = RB_SB.R; if (!R) return;
-    var key = st.uid[0] + "|" + st.uid[1] + "|" + R.toFixed(3) + "|" + rbFontKey();
+    var key = st.uid[0] + "|" + st.uid[1] + "|" + R.toFixed(3) + "|" + rbFontKey() + "|" + (rbGetLogo(st.uid[0]) ? 1 : 0) + (rbGetLogo(st.uid[1]) ? 1 : 0);
     if (RB_SB.tdPre === key) return;
     RB_SB.tdPre = key;
-    var u0 = st.uid[0], t0 = st.tla[0], u1 = st.uid[1], t1 = st.tla[1];
-    setTimeout(function () { try { rbTdAssets(u0, t0, R); } catch (e) {} }, 900);
-    setTimeout(function () { try { rbTdAssets(u1, t1, R); } catch (e) {} }, 1800);
-}
-function rbTdBuild(td, R) {
-    var A = rbTdAssets(td.uid, td.tla, R), L = A.letters, n = L.cells.length;
-    var full = 0;
-    for (var i = 0; i < n; i++) full += L.cells[i].tw;
-    full += RB_TD_GAP * (n - 1);
-    var x = 480 - full / 2;
-    td.letters = [];
-    for (var j = 0; j < n; j++) {
-        var cell = L.cells[j];
-        td.letters.push({ sheet: L.cv, sx0: cell.x0 * R, sw: cell.w * R, sh: L.h * R, w: cell.w, h: L.h, x: x + cell.tw / 2 });
-        x += cell.tw + RB_TD_GAP;
-    }
-    td.abbr = A.abbr;
-    var rnd = rbTdRand(31 + (+td.uid || 0) * 17);
-    td.twinkles = [];
-    for (var q = 0; q < 34; q++) {
-        var Lq = td.letters[Math.floor(rnd() * n)];
-        td.twinkles.push({ t0: RB_TD.lettersIn + 420 + rnd() * (RB_TD.exit - RB_TD.lettersIn - 700),
-                           x: Lq.x + (rnd() - 0.5) * (Lq.w - 36) * 0.8, y: 270 + (rnd() - 0.5) * RB_TD_CAPH * 0.9, s: 7 + rnd() * 9 });
-    }
-    td.burst = [];
-    for (var b = 0; b < 26; b++) {
-        td.burst.push({ a: rnd() * Math.PI * 2, v: 260 + rnd() * 520, s: 3 + rnd() * 6, c: rnd() < 0.34 ? "#ffffff" : (rnd() < 0.5 ? A.abbr.body : A.abbr.ring) });
-    }
-    td.R = R; td.built = true;
-}
-function rbStar(c, x, y, s, a) {
-    c.save();
-    c.globalAlpha *= a;
-    c.translate(x, y);
-    c.beginPath();
-    c.moveTo(0, -s); c.quadraticCurveTo(0, 0, s, 0); c.quadraticCurveTo(0, 0, 0, s);
-    c.quadraticCurveTo(0, 0, -s, 0); c.quadraticCurveTo(0, 0, 0, -s);
-    c.fillStyle = "#ffffff"; c.fill();
-    c.beginPath(); c.arc(0, 0, s * 0.22, 0, Math.PI * 2); c.fill();
-    c.restore();
-}
-/* frosted glass over the game: a blurred layer behind the overlay (where the browser supports it) */
-function rbSbFrostEl() {
-    if (RB_SB.frost !== undefined) return RB_SB.frost;
-    var d = null;
-    try {
-        var ok = window.CSS && CSS.supports && (CSS.supports("backdrop-filter", "blur(4px)") || CSS.supports("-webkit-backdrop-filter", "blur(4px)"));
-        if (ok && RB_SB.cv) {
-            d = document.createElement("div");
-            d.id = "rb-td-frost";
-            d.style.cssText = "position:fixed;left:0;top:0;width:0;height:0;pointer-events:none;z-index:19;opacity:0;display:none;" +
-                "backdrop-filter:blur(8px) saturate(0.45) brightness(1.12);-webkit-backdrop-filter:blur(8px) saturate(0.45) brightness(1.12);";
-            (RB_SB.cv.parentNode || document.body).insertBefore(d, RB_SB.cv);
-        }
-    } catch (e) { d = null; }
-    RB_SB.frost = d;
-    return d;
-}
-function rbSbFrost(a, rect) {
-    var d = RB_SB.frost; if (!d) return;
-    if (!(a > 0.004)) { if (d.style.display !== "none") { d.style.display = "none"; d.style.opacity = "0"; } return; }
-    d.style.display = "block";
-    d.style.left = rect.left + "px"; d.style.top = rect.top + "px";
-    d.style.width = rect.width + "px"; d.style.height = rect.height + "px";
-    d.style.opacity = a.toFixed(3);
+    var u0 = st.uid[0], u1 = st.uid[1];
+    setTimeout(function () { try { rbTdAssets(u0, R); } catch (e) {} }, 900);
+    setTimeout(function () { try { rbTdAssets(u1, R); } catch (e) {} }, 1800);
 }
 
-/* c is the overlay in device pixels; u/ox/oy map 960x540 layout units onto it (centred) */
-function rbDrawTouchdown(c, td, e, now, W, H, u, ox, oy, rect) {
-    var T = RB_TD;
-    if (!td.built || Math.abs(td.R - u) > 0.02) rbTdBuild(td, u);
-    var col = rbCol(td.uid), p = col.p, tint = rbLum(p) < 0.09 ? col.s : p;
-    var fa = rbEase(e / T.frostIn) * (1 - rbEase((e - T.frostOut) / T.frostOutDur));
-    rbSbFrostEl();
-    rbSbFrost(fa, rect);
-    var blur = !!RB_SB.frost;
-    // tinted glass wash (stronger where the browser can't blur)
+/* ---------- the scorebug as jigsaw pieces ---------- */
+/* a picture of the scorebug as it is right now, and the box round it (device pixels) */
+function rbTdSnap(st, now, W, H, u, ox, oyBug) {
+    var S = rbTdCanvas(W, H), c = S.getContext("2d");
+    c.setTransform(u, 0, 0, u, ox, oyBug);
+    rbDrawBug(c, st, now);
+    var y0 = Math.max(0, Math.floor(H - 230 * u)), hh = H - y0, d = c.getImageData(0, y0, W, hh).data;
+    var x1 = W, x2 = -1, y1 = hh, y2 = -1;
+    for (var y = 0; y < hh; y++) for (var x = 0; x < W; x++) {
+        if (d[(y * W + x) * 4 + 3] > 24) { if (x < x1) x1 = x; if (x > x2) x2 = x; if (y < y1) y1 = y; if (y > y2) y2 = y; }
+    }
+    if (x2 < 0) return { cv: S, x: ox + 330 * u, y: oyBug + 455 * u, w: 300 * u, h: 70 * u };
+    return { cv: S, x: x1, y: y0 + y1, w: x2 - x1 + 1, h: y2 - y1 + 1 };
+}
+/* one jigsaw edge from (x0,y0) to (x1,y1): d = 0 flat, 1 a knob sticking out (to the left of the
+   direction of travel, i.e. outward on a clockwise piece), -1 a hole; K = knob size */
+function rbTdEdge(c, x0, y0, x1, y1, d, K) {
+    if (!d) { c.lineTo(x1, y1); return; }
+    var dx = x1 - x0, dy = y1 - y0, L = Math.sqrt(dx * dx + dy * dy), ux = dx / L, uy = dy / L, nx = uy * d, ny = -ux * d, mid = L / 2;
+    var P = function (a, b) { return [x0 + ux * a + nx * b, y0 + uy * a + ny * b]; };
+    var p = P(mid - 0.3 * K, 0); c.lineTo(p[0], p[1]);
+    var a1 = P(mid - 0.25 * K, 0.35 * K), a2 = P(mid - 0.7 * K, 0.45 * K), a3 = P(mid - 0.55 * K, 0.75 * K);
+    c.bezierCurveTo(a1[0], a1[1], a2[0], a2[1], a3[0], a3[1]);
+    var b1 = P(mid - 0.4 * K, 1.15 * K), b2 = P(mid + 0.4 * K, 1.15 * K), b3 = P(mid + 0.55 * K, 0.75 * K);
+    c.bezierCurveTo(b1[0], b1[1], b2[0], b2[1], b3[0], b3[1]);
+    var c1 = P(mid + 0.7 * K, 0.45 * K), c2 = P(mid + 0.25 * K, 0.35 * K), c3 = P(mid + 0.3 * K, 0);
+    c.bezierCurveTo(c1[0], c1[1], c2[0], c2[1], c3[0], c3[1]);
+    c.lineTo(x1, y1);
+}
+/* cut the scorebug picture into jigsaw pieces, each on its own little canvas */
+function rbTdPuzzle(snap, u) {
+    var bx = snap.x, by = snap.y, bw = snap.w, bh = snap.h;
+    var rows = bh > 46 * u ? 2 : 1, cols = Math.max(4, Math.round(bw / (bh / rows) / 1.3));
+    var pw = bw / cols, ph = bh / rows, K = 0.3 * Math.min(pw, ph), rnd = rbTdRand(97 + cols * 13);
+    var V = [], Hz = [], r, q;
+    for (r = 0; r < rows; r++) { V[r] = []; for (q = 0; q < cols - 1; q++) V[r][q] = rnd() < 0.5 ? 1 : -1; }
+    for (r = 0; r < rows - 1; r++) { Hz[r] = []; for (q = 0; q < cols; q++) Hz[r][q] = rnd() < 0.5 ? 1 : -1; }
+    var pieces = [], m = Math.ceil(K * 1.25) + 3;
+    for (r = 0; r < rows; r++) for (q = 0; q < cols; q++) {
+        var x0 = bx + q * pw, y0 = by + r * ph;
+        var cv = rbTdCanvas(Math.ceil(pw + 2 * m), Math.ceil(ph + 2 * m)), g = cv.getContext("2d");
+        g.translate(m - x0, m - y0);
+        g.beginPath(); g.moveTo(x0, y0);
+        rbTdEdge(g, x0, y0, x0 + pw, y0, r > 0 ? -Hz[r - 1][q] : 0, K);
+        rbTdEdge(g, x0 + pw, y0, x0 + pw, y0 + ph, q < cols - 1 ? V[r][q] : 0, K);
+        rbTdEdge(g, x0 + pw, y0 + ph, x0, y0 + ph, r < rows - 1 ? Hz[r][q] : 0, K);
+        rbTdEdge(g, x0, y0 + ph, x0, y0, q > 0 ? -V[r][q - 1] : 0, K);
+        g.closePath();
+        g.save(); g.clip(); g.drawImage(snap.cv, 0, 0); g.restore();
+        g.lineWidth = Math.max(1, 1.1 * u); g.strokeStyle = "rgba(255,255,255,0.4)"; g.stroke();   // the seams
+        g.globalCompositeOperation = "destination-in"; g.drawImage(snap.cv, 0, 0);             // seams only on the bug itself
+        pieces.push({ cv: cv, x: x0 - m, y: y0 - m, cx: x0 + pw / 2, cy: y0 + ph / 2, col: q, row: r,
+                      spin: (rnd() - 0.5) * 2 });
+    }
+    return { pieces: pieces, cols: cols, rows: rows, cx: bx + bw / 2, cy: by + bh / 2 };
+}
+/* draw the pieces t ms into breaking apart (back = false) or coming back together (back = true) */
+var RB_TD_PZ = { spread: 140, delay: 38, fall: 440, drop: 150, drift: 26 };
+function rbTdDrawPieces(c, P, t, back, u, alpha) {
+    var Z = RB_TD_PZ, mid = (P.cols - 1) / 2, maxRank = Math.ceil(mid) + 1;
+    var lastIn = (maxRank + 1) * Z.delay + Z.fall;
     c.setTransform(1, 0, 0, 1, 0, 0);
-    c.globalAlpha = fa;
-    var wash = c.createLinearGradient(0, 0, 0, H);
-    wash.addColorStop(0, rbHex(rbShade(tint, 0.55), blur ? 0.48 : 0.62));
-    wash.addColorStop(0.5, rbHex(rbShade(tint, 0.85), blur ? 0.4 : 0.58));
-    wash.addColorStop(1, rbHex(rbShade(tint, 0.45), blur ? 0.52 : 0.66));
-    c.fillStyle = wash; c.fillRect(0, 0, W, H);
-    var vg = c.createRadialGradient(W / 2, H / 2, H * 0.25, W / 2, H / 2, Math.max(W, H) * 0.75);
-    vg.addColorStop(0, "rgba(0,0,0,0)"); vg.addColorStop(1, rbHex(rbShade(tint, -0.5), 0.35));
-    c.fillStyle = vg; c.fillRect(0, 0, W, H);
-    // light beams drifting across the glass
-    c.setTransform(u, 0, 0, u, ox, oy);
-    for (var k = 0; k < 3; k++) {
-        var bx = ((e * 0.06 + k * 420) % 1500) - 300;
+    for (var i = 0; i < P.pieces.length; i++) {
+        var pc = P.pieces[i], rank = Math.abs(pc.col - mid) + pc.row * 0.5;
+        var sgn = pc.cx < P.cx ? -1 : 1, spread, f;
+        if (!back) {                                          // seams open, then the middle goes first
+            spread = rbEase(t / Z.spread);
+            f = rbClamp((t - Z.spread * 0.85 - rank * Z.delay) / Z.fall, 0, 1);
+        } else {                                              // the outside comes back first, then the seams close
+            var tin = rbClamp((t - (maxRank - rank) * Z.delay) / Z.fall, 0, 1);
+            f = 1 - rbEase(tin);
+            spread = 1 - rbEase((t - lastIn) / 120);
+        }
+        var g = f * f, a = back ? Math.min(1, (1 - f) * 1.8) : 1 - rbClamp((f - 0.4) / 0.6, 0, 1);
+        if (a <= 0.01) continue;
+        var dx = (pc.cx - P.cx) * 0.05 * spread + sgn * f * Z.drift * u;
+        var dy = (pc.cy - P.cy) * 0.18 * spread + g * Z.drop * u;
         c.save();
-        c.translate(bx, 270); c.transform(1, 0, -0.55, 1, 0, 0);
-        var bg = c.createLinearGradient(-60 - k * 20, 0, 60 + k * 20, 0);
-        bg.addColorStop(0, "rgba(255,255,255,0)"); bg.addColorStop(0.5, "rgba(255,255,255," + (0.1 + k * 0.03) + ")"); bg.addColorStop(1, "rgba(255,255,255,0)");
-        c.fillStyle = bg; c.fillRect(-60 - k * 20, -400, 120 + k * 40, 800);
+        c.globalAlpha = a * alpha;
+        c.translate(pc.cx + dx, pc.cy + dy); c.rotate(pc.spin * 0.55 * f);
+        c.drawImage(pc.cv, pc.x - pc.cx, pc.y - pc.cy);
         c.restore();
     }
-    // opening light streak
-    if (e < 460) {
-        var sp = rbEase(e / 300), sa = 1 - e / 460;
-        var sg = c.createLinearGradient(480 - 600 * sp, 0, 480 + 600 * sp, 0);
-        sg.addColorStop(0, "rgba(255,255,255,0)"); sg.addColorStop(0.5, "rgba(255,255,255," + sa + ")"); sg.addColorStop(1, "rgba(255,255,255,0)");
-        c.fillStyle = sg; c.fillRect(480 - 600 * sp, 266, 1200 * sp, 8);
-        c.fillStyle = "rgba(255,255,255," + (sa * 0.35) + ")"; c.fillRect(480 - 600 * sp, 250, 1200 * sp, 40);
-    }
-    c.globalAlpha = 1;
+}
 
-    // letters and abbreviation go on their own layer so the light sweep only touches them
-    var Lc = RB_SB.layer || (RB_SB.layer = rbTdCanvas(W, H));
-    if (Lc.width !== W || Lc.height !== H) { Lc.width = W; Lc.height = H; }
-    var lc = Lc.getContext("2d");
-    lc.setTransform(1, 0, 0, 1, 0, 0); lc.globalAlpha = 1; lc.globalCompositeOperation = "source-over";
-    lc.clearRect(0, 0, W, H);
-    var cam = 1 + 0.05 * rbClamp((e - T.lettersIn) / (T.exit - T.lettersIn), 0, 1);
-    var land = T.abbrIn + T.abbrDur * 0.5;
-    var shk = (e > land && e < land + 380) ? 5 * (1 - (e - land) / 380) : 0;
-    var camX = ox + u * (480 * (1 - cam) + shk * Math.sin(e * 0.13)), camY = oy + u * (270 * (1 - cam) + shk * Math.cos(e * 0.17));
-    lc.setTransform(u * cam, 0, 0, u * cam, camX, camY);
-    var exitT = rbClamp((e - T.exit) / T.exitDur, 0, 1), exE = exitT * exitT, n = td.letters.length, mid = (n - 1) / 2;
-    for (var j = 0; j < n; j++) {
-        var Lt = td.letters[j], t = (e - T.lettersIn - j * T.letterStep) / T.letterDur;
+/* touchdown board: drawn in layout units (c already set to the scorebug's transform) */
+function rbDrawTouchdown(c, td, e, now, u, cy) {
+    var T = RB_TD, A = rbTdAssets(td.uid, u), Wd = A.word, n = Wd.cells.length, mid = (n - 1) / 2;
+    var wordW = 0, j;
+    for (j = 0; j < n; j++) wordW += Wd.cells[j].tw;
+    wordW += RB_TD_GAP * (n - 1);
+    var logoW = A.logo ? A.logo.w : 0, gapL = 14;
+    var BW = wordW + 2 * (RB_TD_SIDE + (A.logo ? logoW + gapL : 0)), BH = RB_TD_H;
+    var hum = 0.93 + 0.07 * Math.sin(e * 0.021) * Math.sin(e * 0.0047 + 1);
+    // neon light spilling onto the field (no board behind the letters)
+    var bo = rbEase((e - T.boardIn) / T.boardDur) * (1 - rbEase((e - T.exit - 240) / 260));
+    if (bo > 0.01) {
+        c.save();
+        c.globalAlpha = Math.min(1, bo * 1.6);
+        var halo = c.createRadialGradient(480, cy, 10, 480, cy, BW * 0.62);   // neon light spilling onto the field
+        halo.addColorStop(0, rbHex(A.out, 0.22)); halo.addColorStop(1, rbHex(A.out, 0));
+        c.fillStyle = halo; c.fillRect(480 - BW * 0.65, cy - BH * 1.4, BW * 1.3, BH * 2.8);
+        c.restore();
+    }
+    // letters: pop on from the H outward, flicker as they light, fold back into the middle at the end
+    var x = 480 - wordW / 2;
+    for (j = 0; j < n; j++) {
+        var cell = Wd.cells[j], cx = x + cell.tw / 2, k = Math.abs(j - mid);
+        x += cell.tw + RB_TD_GAP;
+        var t = (e - T.lettersIn - k * T.letterStep) / T.letterDur;
         if (t <= 0) continue;
-        var ez = rbEase(Math.min(1, t));
-        var sc = 1 + 1.8 * (1 - ez), a = Math.min(1, t * 2.4), rot = (j % 2 ? -0.2 : 0.2) * (1 - ez), dy = -36 * (1 - ez), dx = 0;
-        if (exitT > 0) {
-            var sd = j - mid;
-            dx = sd === 0 ? 0 : (sd < 0 ? -1 : 1) * exE * (520 + Math.abs(sd) * 70);
-            sc *= 1 + exE * (sd === 0 ? 1.4 : 0.3);
-            a *= 1 - exE;
-        }
+        var sc = 0.25 + 0.75 * rbBack(Math.min(1, t)), a = Math.min(1, t * 3);
+        if (t < 0.6) a *= [1, 0.2, 1, 0.45, 1, 0.8][Math.floor(t / 0.1)];      // neon flicker on
+        var xt = rbEase((e - T.exit - (mid - k) * 42) / 230);
+        if (xt > 0) { sc *= 1 - 0.75 * xt; a *= 1 - xt; cx += (480 - cx) * 0.6 * xt; }
         if (a <= 0.01) continue;
-        lc.save();
-        lc.globalAlpha = a;
-        lc.translate(Lt.x + dx, 270 + dy); lc.rotate(rot); lc.scale(sc, sc);
-        lc.drawImage(Lt.sheet, Lt.sx0, 0, Lt.sw, Lt.sh, -Lt.w / 2, -Lt.h / 2, Lt.w, Lt.h);
-        var since = e - (T.lettersIn + j * T.letterStep + T.letterDur * 0.75);
-        if (since > 0 && since < 220) {                         // flash as each letter lands
-            lc.globalCompositeOperation = "lighter";
-            lc.globalAlpha = a * 0.75 * (1 - since / 220);
-            lc.drawImage(Lt.sheet, Lt.sx0, 0, Lt.sw, Lt.sh, -Lt.w / 2, -Lt.h / 2, Lt.w, Lt.h);
-        }
-        lc.restore();
+        c.save();
+        c.globalAlpha = a * hum;
+        c.translate(cx, cy); c.scale(sc, sc);
+        c.drawImage(Wd.cv, cell.x0 * u, 0, cell.w * u, Wd.h * u, -cell.w / 2, -Wd.h / 2, cell.w, Wd.h);
+        c.restore();
     }
-    // light sweep across the glass
-    var swT = e - T.abbrIn - 300;
-    if (swT > 0 && e < T.exit + T.exitDur) {
-        var ph = (swT % 1250) / 1250;
-        if (ph < 0.6) {
-            var sx0 = -120 + (ph / 0.6) * 1200;
-            lc.save();
-            lc.globalCompositeOperation = "source-atop";
-            lc.translate(sx0, 270); lc.transform(1, 0, -0.6, 1, 0, 0);
-            var swg = lc.createLinearGradient(-70, 0, 70, 0);
-            swg.addColorStop(0, "rgba(255,255,255,0)"); swg.addColorStop(0.5, "rgba(255,255,255,0.55)"); swg.addColorStop(1, "rgba(255,255,255,0)");
-            lc.fillStyle = swg; lc.fillRect(-70, -300, 140, 600);
-            lc.restore();
-        }
-    }
-    // LED team abbreviation slams in over the middle
-    var at = (e - T.abbrIn) / T.abbrDur;
-    if (at > 0 && td.abbr) {
-        var A = td.abbr, aa = Math.min(1, at * 3), asc = 1 + 1.7 * (1 - rbBack(Math.min(1, at))), arot = -0.24 * (1 - rbEase(Math.min(1, at)));
-        if (exitT > 0) { var x2 = Math.min(1, exitT / 0.7); asc *= 1 + x2 * x2 * 0.9; aa *= 1 - x2; }
-        if (aa > 0.01) {
-            var LF = rbTdLedFrame(A, e, T.abbrIn + T.abbrDur * 0.4);
-            lc.save();
-            lc.setTransform(u * cam, 0, 0, u * cam, camX, camY);
-            lc.globalAlpha = aa;
-            lc.translate(480, 272); lc.rotate(arot); lc.scale(asc, asc);
-            lc.drawImage(LF.cv, -A.w / 2, -A.h / 2, A.w, A.h);
-            lc.globalCompositeOperation = "lighter";            // LED glow
-            lc.globalAlpha = aa * LF.rev * (0.55 + 0.12 * Math.sin(e * 0.012));
-            lc.drawImage(A.glow, -A.w * 0.52, -A.h * 0.52, A.w * 1.04, A.h * 1.04);
-            if (e > land && e < land + 260) { lc.globalAlpha = aa * 0.45 * (1 - (e - land) / 260); lc.drawImage(LF.cv, -A.w / 2, -A.h / 2, A.w, A.h); }
-            lc.restore();
+    // the team logo lands at both ends, its neon wire flickering on
+    if (A.logo) {
+        var lt = (e - T.logoIn) / T.logoDur;
+        if (lt > 0) {
+            var ls = 1 + 0.9 * (1 - rbBack(Math.min(1, lt))), la = Math.min(1, lt * 3);
+            if (lt < 0.7) la *= [1, 0.3, 1, 1, 0.55, 1, 1][Math.floor(lt / 0.1)];
+            var lx = rbEase((e - T.exit) / 260);
+            if (lx > 0) { ls *= 1 - 0.7 * lx; la *= 1 - lx; }
+            if (la > 0.01) {
+                for (var sd = -1; sd <= 1; sd += 2) {
+                    var px = 480 + sd * (wordW / 2 + gapL + logoW / 2) * (1 - 0.5 * lx);
+                    c.save();
+                    c.globalAlpha = la * hum;
+                    c.translate(px, cy); c.scale(ls, ls);
+                    c.drawImage(A.logo.cv, -A.logo.w / 2, -A.logo.h / 2, A.logo.w, A.logo.h);
+                    c.restore();
+                }
+            }
+            var land = (e - T.logoIn - T.logoDur * 0.55) / 260;          // flash as the logos land
+            if (land > 0 && land < 1 && bo > 0.01) {
+                c.save();
+                c.globalCompositeOperation = "lighter";
+                c.globalAlpha = 0.35 * (1 - land);
+                var fl = c.createRadialGradient(480, cy, 10, 480, cy, BW * 0.55);
+                fl.addColorStop(0, A.out); fl.addColorStop(1, rbHex(A.out, 0));
+                c.fillStyle = fl; c.fillRect(480 - BW * 0.6, cy - BH, BW * 1.2, BH * 2);
+                c.restore();
+            }
         }
     }
-    c.setTransform(1, 0, 0, 1, 0, 0);
-    c.drawImage(Lc, 0, 0);
-    // sparkles, shockwave and burst when the abbreviation lands
-    c.setTransform(u * cam, 0, 0, u * cam, camX, camY);
-    c.save();
-    c.globalCompositeOperation = "lighter";
-    var tl = (e - land) / 1000;
-    if (tl > 0 && tl < 0.5) {
-        var rk = tl / 0.5;
-        c.globalAlpha = 1 - rk;
-        c.beginPath(); c.ellipse(480, 272, 70 + rk * 560, 30 + rk * 230, 0, 0, Math.PI * 2);
-        c.lineWidth = 12 * (1 - rk) + 1; c.strokeStyle = "#ffffff"; c.stroke();
-        c.globalAlpha = 1;
-    }
-    if (tl > 0 && tl < 0.9) {
-        for (var q = 0; q < td.burst.length; q++) {
-            var B = td.burst[q], d = B.v * tl * (1 - tl * 0.45);
-            c.save(); c.globalAlpha = 1 - tl / 0.9;
-            c.translate(480 + Math.cos(B.a) * d, 272 + Math.sin(B.a) * d * 0.55);
-            c.beginPath(); c.arc(0, 0, B.s * (1 - tl / 0.9 * 0.6), 0, Math.PI * 2);
-            c.fillStyle = B.c; c.fill();
-            c.restore();
-        }
-    }
-    if (exitT <= 0) {
-        for (var w = 0; w < td.twinkles.length; w++) {
-            var tw = td.twinkles[w], tk = (e - tw.t0) / 460;
-            if (tk > 0 && tk < 1) rbStar(c, tw.x, tw.y, tw.s * Math.sin(Math.PI * tk), 0.95);
-        }
-    }
-    if (exitT > 0 && exitT < 1) {                              // bright pop as it bursts apart
-        c.setTransform(1, 0, 0, 1, 0, 0);
-        c.globalAlpha = 0.28 * (1 - exitT);
-        c.fillStyle = "#ffffff"; c.fillRect(0, 0, W, H);
-    }
-    c.restore();
-    c.globalAlpha = 1;
 }
 
 /* Down & distance stays up through the play, like on TV, until the ball changes hands or someone
@@ -2108,7 +1972,7 @@ function rbSbFrame() {
         c.globalAlpha = 1;
         c.clearRect(0, 0, W, H);
         var st = RB_SB.st, live = st && (now - RB_SB.last < 400);
-        if (!live) { RB_SB.td = null; RB_SB.vis = 0; rbSbFrost(0); return; }
+        if (!live) { RB_SB.td = null; RB_SB.vis = 0; return; }
         rbSbUpdateRolls(now);
         var dt = Math.min(100, now - (RB_SB.lastFrame || now));
         RB_SB.lastFrame = now;
@@ -2120,9 +1984,8 @@ function rbSbFrame() {
         RB_SB.R = u;
         var td = RB_SB.td, e = td ? now - td.t0 : 0;
         if (td && e > RB_TD.reformEnd + 200) { RB_SB.td = td = null; }
-        if (!td) {
-            rbSbFrost(0);
-            rbTdPrebuild(st);
+        if (!td || e >= RB_TD.reformEnd) {
+            if (!td) rbTdPrebuild(st);
             if (RB_SB.vis > 0.02) {
                 c.setTransform(u, 0, 0, u, ox, oyBug);
                 c.globalAlpha = RB_SB.vis;
@@ -2131,17 +1994,19 @@ function rbSbFrame() {
             }
             return;
         }
-        // touchdown: the bug drops away, the sequence plays, then the bug slides back up
-        var bugA = 0, bugY = 0;
-        if (e < RB_TD.bugOut) { var po = rbEase(e / RB_TD.bugOut); bugA = 1 - po; bugY = po * 70; }
-        else if (e >= RB_TD.reformStart) { var pi = rbEase((e - RB_TD.reformStart) / (RB_TD.reformEnd - RB_TD.reformStart)); bugA = pi; bugY = (1 - pi) * 70; }
-        rbDrawTouchdown(c, td, e, now, W, H, u, ox, oyMid, r);
-        if (bugA * RB_SB.vis > 0.02) {
-            c.setTransform(u, 0, 0, u, ox, oyBug + bugY * u);
-            c.globalAlpha = bugA * RB_SB.vis;
-            rbDrawBug(c, st, now);
-            c.globalAlpha = 1;
-        }
+        // touchdown: the bug breaks into jigsaw pieces, the neon board plays where it was,
+        // then the pieces come back together (with a fresh picture of the bug)
+        var key = W + "x" + H;
+        if (!td.pz || td.key !== key) { td.key = key; td.snap = rbTdSnap(st, now, W, H, u, ox, oyBug); td.pz = rbTdPuzzle(td.snap, u); td.pz2 = null; }
+        if (e >= RB_TD.reformStart && !td.pz2) td.pz2 = rbTdPuzzle(rbTdSnap(st, now, W, H, u, ox, oyBug), u);
+        if (e < RB_TD.reformStart) rbTdDrawPieces(c, td.pz, e, false, u, RB_SB.vis);
+        var cyL = (td.pz.cy - oyBug) / u;                       // the board goes where the bug was
+        c.setTransform(u, 0, 0, u, ox, oyBug);
+        rbDrawTouchdown(c, td, e, now, u, cyL);
+        c.globalAlpha = 1;
+        if (td.pz2) rbTdDrawPieces(c, td.pz2, e - RB_TD.reformStart, true, u, RB_SB.vis);
+        c.setTransform(1, 0, 0, 1, 0, 0);
+        c.globalAlpha = 1;
     } catch (err) {
         if (!RB_SB.errLogged) { RB_SB.errLogged = true; console.log("[RB mod] scorebug error: " + (err && err.stack ? err.stack : err)); }
     }
@@ -109674,7 +109539,7 @@ function _sb2(_dm, _em) {
 					{
 							_9s(_dm, 29, _dm._tb2, 100, 132, 2, 2, 0, rbEndzoneTint(_dm), 1);    // [RB mod] grass coloured endzones (was the team colour)
 							_9s(_dm, 29, _dm._tb2, 2302, 132, 2, 2, 0, rbEndzoneTint(_dm), 1);
-							try { rbDrawEndzones(_dm); rbDrawFieldLogo(_dm); } catch (err) {}   // [RB mod] endzone designs and the midfield logo
+							try { rbDrawEndzones(_dm); rbDrawFieldShields(_dm); rbDrawFieldLogo(_dm); } catch (err) {}   // [RB mod] endzone designs, NFL shields, midfield logo
 					}
 			}
 			;var _Eb2 = _dm._qA;
