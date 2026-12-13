@@ -2021,6 +2021,168 @@ function rbSbFrame() {
     }
 }
 
+/* ---------- Main menu ----------
+   A mode select over the game when it starts, in the same neon style as the touchdown.
+   Dynasty is the game's own season mode (picking it just lets the game carry on); Exhibition and
+   Career are coming next. Mouse, touch, or arrow keys + Enter. Add ?nomenu to the address to skip it. */
+var RB_MENU = { shown: false, el: null, stage: null, sel: 0, colA: "#2f86ff", colB: "#ff2d55" };
+var RB_MENU_MODES = [
+    { id: "dynasty", title: "DYNASTY", text: "Run your franchise: seasons, drafts and trades.", badge: "PLAY", ready: true,
+      icon: '<svg viewBox="0 0 100 100"><path d="M30 18h40v14c0 16-8 28-20 30-12-2-20-14-20-30z" fill="none" stroke="currentColor" stroke-width="5" stroke-linejoin="round"/>' +
+            '<path d="M30 24H18c0 14 6 22 14 24M70 24h12c0 14-6 22-14 24" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"/>' +
+            '<path d="M50 62v12M36 84h28M40 74h20v10H40z" fill="none" stroke="currentColor" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/></svg>' },
+    { id: "exhibition", title: "EXHIBITION", text: "Pick any two teams and play a single game.", badge: "COMING NEXT", ready: false,
+      icon: '<svg viewBox="0 0 100 100"><circle cx="30" cy="50" r="20" fill="none" stroke="currentColor" stroke-width="5"/><circle cx="70" cy="50" r="20" fill="none" stroke="currentColor" stroke-width="5"/>' +
+            '<text x="50" y="58" text-anchor="middle" font-family="RBAnton, Impact, sans-serif" font-size="24" fill="currentColor">VS</text></svg>' },
+    { id: "career", title: "CAREER", text: "Take one player from rookie to legend.", badge: "COMING SOON", ready: false,
+      icon: '<svg viewBox="0 0 100 100"><path d="M36 16l-20 12 8 16 8-4v44h36V40l8 4 8-16-20-12c-2 6-8 10-14 10s-12-4-14-10z" fill="none" stroke="currentColor" stroke-width="5" stroke-linejoin="round"/>' +
+            '<path d="M50 50l4 9 10 1-8 6 3 10-9-6-9 6 3-10-8-6 10-1z" fill="currentColor"/></svg>' }
+];
+
+function rbMenuCss() {
+    if (document.getElementById("rb-menu-css")) return;
+    var css =
+        "#rb-menu{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;overflow:hidden;" +
+        "background:radial-gradient(ellipse at 50% 0%,rgba(28,58,130,.55),rgba(4,7,14,.94) 70%);" +
+        "backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);opacity:0;transition:opacity .35s;" +
+        "font-family:'RBSaira','Arial Narrow',sans-serif;color:#fff;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}" +
+        "#rb-menu.show{opacity:1}" +
+        "#rb-menu .rb-lines{position:absolute;inset:0;opacity:.05;background:repeating-linear-gradient(90deg,#fff 0 2px,transparent 2px 96px)}" +
+        "#rb-menu .rb-stage{position:relative;width:960px;height:540px;flex:none;transform-origin:center center}" +
+        "#rb-menu .rb-title{position:absolute;left:0;top:30px;width:960px;height:130px;animation:rbFlick 6s infinite}" +
+        "#rb-menu .rb-sub{position:absolute;left:0;top:156px;width:960px;text-align:center;font-family:'RBSairaC','Arial Narrow',sans-serif;" +
+        "font-size:18px;letter-spacing:8px;color:#9fb0cc}" +
+        "#rb-menu .rb-cards{position:absolute;left:0;top:205px;width:960px;display:flex;justify-content:center;gap:28px}" +
+        "#rb-menu .rb-card{position:relative;box-sizing:border-box;width:256px;height:272px;padding:20px 20px 0;border-radius:14px;text-align:center;cursor:pointer;" +
+        "background:linear-gradient(180deg,rgba(20,27,43,.94),rgba(8,11,19,.94));border:2px solid rgba(255,255,255,.12);" +
+        "box-shadow:0 10px 30px rgba(0,0,0,.45);transition:transform .18s,border-color .18s,box-shadow .18s}" +
+        "#rb-menu .rb-card.sel{transform:translateY(-8px) scale(1.04);border-color:var(--rbA);" +
+        "box-shadow:0 0 0 1px var(--rbA),0 0 22px var(--rbA),0 14px 36px rgba(0,0,0,.55)}" +
+        "#rb-menu .rb-icon{width:88px;height:88px;margin:0 auto;color:var(--rbA);filter:drop-shadow(0 0 6px var(--rbA))}" +
+        "#rb-menu .rb-card.off .rb-icon{color:#7d8aa3;filter:none}" +
+        "#rb-menu .rb-card h2{margin:10px 0 6px;font-family:'RBAnton',Impact,sans-serif;font-weight:normal;font-size:40px;letter-spacing:3px;line-height:1}" +
+        "#rb-menu .rb-card.off h2{color:#c4ccda}" +
+        "#rb-menu .rb-card p{margin:0;font-size:14px;line-height:1.35;color:#aeb9cd}" +
+        "#rb-menu .rb-badge{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);white-space:nowrap;padding:6px 18px;border-radius:999px;" +
+        "font-family:'RBSairaC','Arial Narrow',sans-serif;font-size:15px;letter-spacing:3px;background:var(--rbA);box-shadow:0 0 12px var(--rbA)}" +
+        "#rb-menu .rb-card.off .rb-badge{background:rgba(255,255,255,.08);box-shadow:none;color:#94a1b8}" +
+        "#rb-menu .rb-hint{position:absolute;left:0;bottom:26px;width:960px;text-align:center;font-size:13px;letter-spacing:2px;color:#7f8ba2}" +
+        "#rb-menu .rb-toast{position:absolute;z-index:3;left:50%;bottom:14px;transform:translate(-50%,10px);padding:9px 20px;border-radius:10px;opacity:0;" +
+        "background:rgba(10,14,24,.95);border:1px solid var(--rbB);box-shadow:0 0 14px var(--rbB);font-size:15px;transition:opacity .2s,transform .2s;pointer-events:none}" +
+        "#rb-menu .rb-toast.on{opacity:1;transform:translate(-50%,0)}" +
+        "#rb-menu .rb-shake{animation:rbShake .35s}" +
+        "@keyframes rbShake{0%,100%{translate:0}20%{translate:-8px}40%{translate:7px}60%{translate:-5px}80%{translate:3px}}" +
+        "@keyframes rbFlick{0%,91%,93%,96%,100%{opacity:1}92%{opacity:.55}95%{opacity:.8}}";
+    var st = document.createElement("style");
+    st.id = "rb-menu-css";
+    st.textContent = css;
+    document.head.appendChild(st);
+}
+
+/* the game's name as a two-colour neon tube (outside colour, inner line), drawn as SVG text */
+function rbMenuTitle(a, b) {
+    var t = '<text x="480" y="104" text-anchor="middle" font-family="RBAnton, Impact, sans-serif" font-size="104" letter-spacing="10" fill="none" ';
+    return '<svg viewBox="0 0 960 130" width="960" height="130">' +
+        '<defs><filter id="rbMenuGlow" x="-10%" y="-40%" width="120%" height="180%"><feGaussianBlur stdDeviation="7" result="g"/>' +
+        '<feMerge><feMergeNode in="g"/><feMergeNode in="g"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>' +
+        t + 'stroke="' + a + '" stroke-width="9" stroke-linejoin="round" filter="url(#rbMenuGlow)">RETRO BOWL</text>' +
+        t + 'stroke="' + b + '" stroke-width="3" stroke-linejoin="round">RETRO BOWL</text>' +
+        t + 'stroke="#ffffff" stroke-opacity=".55" stroke-width="1">RETRO BOWL</text></svg>';
+}
+
+function rbMenuFit() {
+    if (!RB_MENU.stage) return;
+    var s = Math.min(window.innerWidth / 960, window.innerHeight / 540);
+    RB_MENU.stage.style.transform = "scale(" + s + ")";
+}
+function rbMenuSelect(i) {
+    var n = RB_MENU_MODES.length;
+    RB_MENU.sel = (i + n) % n;
+    var cards = RB_MENU.el.querySelectorAll(".rb-card");
+    for (var k = 0; k < cards.length; k++) cards[k].classList.toggle("sel", k === RB_MENU.sel);
+}
+function rbMenuToast(msg) {
+    var t = RB_MENU.el.querySelector(".rb-toast");
+    t.textContent = msg; t.classList.add("on");
+    clearTimeout(RB_MENU.toastT);
+    RB_MENU.toastT = setTimeout(function () { t.classList.remove("on"); }, 1800);
+}
+function rbMenuChoose(i) {
+    var m = RB_MENU_MODES[i];
+    rbMenuSelect(i);
+    if (!m.ready) {
+        var card = RB_MENU.el.querySelectorAll(".rb-card")[i];
+        card.classList.remove("rb-shake"); void card.offsetWidth; card.classList.add("rb-shake");
+        rbMenuToast(m.title.charAt(0) + m.title.slice(1).toLowerCase() + (m.badge === "COMING NEXT" ? " is coming next!" : " is coming soon!"));
+        return;
+    }
+    rbMenuHide();                                            // Dynasty: the game's own season mode carries on
+}
+function rbMenuHide() {
+    if (!RB_MENU.el) return;
+    RB_MENU.shown = false;
+    RB_MENU.el.classList.remove("show");
+    var el = RB_MENU.el;
+    setTimeout(function () { el.style.display = "none"; }, 380);
+}
+function rbMenuKey(ev) {
+    if (!RB_MENU.shown) return;
+    var k = ev.key;
+    if (k === "ArrowLeft" || k === "a" || k === "A") rbMenuSelect(RB_MENU.sel - 1);
+    else if (k === "ArrowRight" || k === "d" || k === "D") rbMenuSelect(RB_MENU.sel + 1);
+    else if (k === "Enter" || k === " ") rbMenuChoose(RB_MENU.sel);
+    else return;
+    ev.preventDefault(); ev.stopImmediatePropagation();      // keep the game from seeing menu keys
+}
+function rbMenuShow() {
+    try {
+        if (/[?&]nomenu\b/.test(location.search)) return;
+        rbMenuCss();
+        var el = RB_MENU.el;
+        if (!el) {
+            el = RB_MENU.el = document.createElement("div");
+            el.id = "rb-menu";
+            el.style.setProperty("--rbA", RB_MENU.colA);
+            el.style.setProperty("--rbB", RB_MENU.colB);
+            var cards = "";
+            for (var i = 0; i < RB_MENU_MODES.length; i++) {
+                var m = RB_MENU_MODES[i];
+                cards += '<div class="rb-card' + (m.ready ? "" : " off") + '" data-i="' + i + '"><div class="rb-icon">' + m.icon + "</div>" +
+                         "<h2>" + m.title + "</h2><p>" + m.text + '</p><span class="rb-badge">' + m.badge + "</span></div>";
+            }
+            el.innerHTML = '<div class="rb-lines"></div><div class="rb-stage">' +
+                '<div class="rb-title">' + rbMenuTitle(RB_MENU.colA, RB_MENU.colB) + "</div>" +
+                '<div class="rb-sub">SELECT A MODE</div><div class="rb-cards">' + cards + "</div>" +
+                '<div class="rb-toast"></div><div class="rb-hint">CLICK A MODE, OR USE ← → AND ENTER</div></div>';
+            document.body.appendChild(el);
+            RB_MENU.stage = el.querySelector(".rb-stage");
+            var cs = el.querySelectorAll(".rb-card");
+            for (var j = 0; j < cs.length; j++) {
+                (function (k) {
+                    cs[k].addEventListener("mouseenter", function () { rbMenuSelect(k); });
+                    cs[k].addEventListener("click", function (ev) { ev.stopPropagation(); rbMenuChoose(k); });
+                })(j);
+            }
+            ["mousedown", "mouseup", "touchstart", "touchend", "pointerdown", "pointerup"].forEach(function (t) {
+                el.addEventListener(t, function (ev) { ev.stopPropagation(); }, false);   // clicks stay in the menu
+            });
+            window.addEventListener("keydown", rbMenuKey, true);
+            window.addEventListener("resize", rbMenuFit);
+        }
+        el.style.display = "flex";
+        rbMenuSelect(0);
+        rbMenuFit();
+        RB_MENU.shown = true;
+        requestAnimationFrame(function () { el.classList.add("show"); });
+    } catch (err) {
+        console.log("[RB mod] menu error: " + err);
+    }
+}
+(function () {
+    if (typeof window === "undefined" || !window.addEventListener) return;
+    window.addEventListener("load", function () { setTimeout(rbMenuShow, 250); });
+})();
+
 /* For testing in the browser console:
    rbScorebugTestTouchdown(0)  plays the touchdown for the left team (1 = right team)
    rbScorebugSetStyle("fox")   switches the scorebug ("fox", "cbs", "nbc"; "random" goes back to random) */
