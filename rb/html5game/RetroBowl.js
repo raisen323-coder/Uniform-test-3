@@ -630,6 +630,7 @@ function rbScorebugTick(dm, em) {
                 st.tagKind = "down";
             }
         }
+        st.seed = rbSeeds(dm, em);
         st.popup = _2a1(73);
         rbSbPickStyle(dm, st);
         rbSbScores(st);
@@ -1102,119 +1103,177 @@ function rbDrawCbs(c, st, now) {
     c.restore();
 }
 
-/* NBC: long glossy bar with rounded wing ends; abbreviation with the record under it, score on a
-   darker block with a timeout lip under it, round clock medallion (clock, quarter | play clock). */
+/* Playoff seeds for the two teams (0 = not shown). Worked out once per game, and only in the
+   playoffs, with the game's own seeding (s_get_team_seeding). */
+function rbSeeds(dm, em) {
+    try {
+        var g = _Jm(dm, em, 92);
+        if (!g || !(+g._Hq >= +g._v91)) return [0, 0];
+        var t0 = dm._My[0], t1 = dm._My[1], key = _5n(t0, "uid") + "|" + _5n(t1, "uid") + "|" + g._Hq;
+        if (RB_SB.seedKey === key) return RB_SB.seeds;
+        var out = [0, 0], ts = [t0, t1];
+        for (var i = 0; i < 2; i++) { var s = +_Rd1(dm, em, ts[i]) || 0; out[i] = s >= 1 && s <= 7 ? s : 0; }
+        RB_SB.seedKey = key; RB_SB.seeds = out;
+        return out;
+    } catch (err) { return [0, 0]; }
+}
+
+/* NBC: your custom design (measured from the 2048x322 mock-up, scaled so the clock medallion is
+   92.8 units tall: 0.3338 layout units per pixel, medallion centred at 480, bottom at 530).
+   Flat team-colour panels with a light rim and curved outer ends, the logo inside the outer end,
+   seed + abbreviation + record, score, timeout dashes, a possession arrow, and under the team with
+   the ball the panel grows a second row with the down & distance. Clock medallion in the middle. */
+var RB_NBC = {
+    font: "'Arial Black', 'RBArchivoBlack', sans-serif",
+    top: 457.56, row1Bottom: 506.97, possBottom: 528.0,
+    outer: 322.95, curveW: 73.44,
+    rim: { color: "rgba(215,240,232,0.5)", w: 3 },
+    shadow: { color: "rgba(0,0,0,0.35)", blur: 4 },
+    logo: { dx: 252.5, cy: 483.6, w: 105, h: 46, alpha: 0.85 },
+    name: { dx: 141.2, cy: 476.5, capH: 19.5, sx: 1.07, color: "rgba(255,255,255,0.94)" },
+    seed: { gap: 2.34, cy: 471.25, capH: 9.35, sx: 0.917, color: "rgba(255,255,255,0.55)" },
+    record: { dx: 141.7, cy: 493.5, capH: 8.5, sx: 1.06, color: "rgba(255,255,255,0.55)" },
+    arrow: { x0: 124.6, x1: 130, cy: 482.1, h: 11, color: "rgba(255,255,255,0.55)" },
+    score: { dx: 86.3, cy: 479.93, capH: 28.4, sx: 1.071, color: "rgba(255,255,255,0.94)" },
+    dash: { step: 23.2, w: 18, h: 2, y: 502.6, on: "rgba(225,240,255,0.85)", off: "rgba(225,240,255,0.22)" },
+    row2: { dx: 160.39, cy: 516.31, capH: 11.38, sx: 1.149, color: "rgba(205,228,250,0.9)", arrowDx: 71.3, arrowW: 7.7, arrowH: 4.7,
+            arrowColor: "rgba(170,215,255,0.55)" },
+    med: { cy: 483.6, rx: 52.4, ry: 46.4, innerCy: 484.9, innerRx: 47.7, innerRy: 41.1, fill: "#27313c",
+           ring: ["#aeb4c0", "#76828d", "#8c9792"] },
+    clock: { dx: -0.5, cy: 481.77, capH: 16.04, sx: 1.031, color: "#d2e0f0" },
+    qtr: { dx: -18.03, cy: 505.3, capH: 11.02, small: 0.85, sx: 0.682, color: "#cdd6e8" },
+    pc: { dx: 16.02, cy: 505.47, capH: 12.38, sx: 0.989, color: "#cdd6e8" },
+    netLogo: { url: "https://upload.wikimedia.org/wikipedia/commons/thumb/d/d1/NBC_gray_peacock_logo.svg/500px-NBC_gray_peacock_logo.svg.png",
+               cx: 480, cy: 455.7, w: 34.4, h: 21.0, tint: "#8f99a4" }   // NBC peacock (Wikimedia Commons image), tinted grey like the mock-up
+};
+var RB_NBC_NET = { img: null, ready: false, url: "", tinted: null };
+/* The network logo on the medallion: loaded once, then recoloured to the tint (kept as a canvas). */
+function rbNbcNetLogo() {
+    var N = RB_NBC.netLogo, u = N.url;
+    if (!u) return null;
+    if (RB_NBC_NET.url !== u) {
+        RB_NBC_NET.url = u; RB_NBC_NET.ready = false; RB_NBC_NET.tinted = null;
+        var img = RB_NBC_NET.img = new Image(); img.crossOrigin = "anonymous";
+        img.onload = function () {
+            var t = img;
+            if (N.tint) {
+                try {
+                    var cv = document.createElement("canvas"); cv.width = img.naturalWidth; cv.height = img.naturalHeight;
+                    var g = cv.getContext("2d"); g.drawImage(img, 0, 0);
+                    // keep the grey feathers, drop the white lines between them (so the dark face shows
+                    // through like the mock-up), and recolour what's left to the tint
+                    var id = g.getImageData(0, 0, cv.width, cv.height), d = id.data;
+                    var tn = parseInt(N.tint.replace("#", ""), 16), tr = (tn >> 16) & 255, tg = (tn >> 8) & 255, tb = tn & 255;
+                    for (var k = 0; k < d.length; k += 4) {
+                        var lum = (d[k] + d[k + 1] + d[k + 2]) / 3, cover = Math.max(0, Math.min(1, (250 - lum) / 22));
+                        d[k] = tr; d[k + 1] = tg; d[k + 2] = tb; d[k + 3] = Math.round(d[k + 3] * cover);
+                    }
+                    g.putImageData(id, 0, 0);
+                    cv.naturalWidth = cv.width; cv.naturalHeight = cv.height;
+                    t = cv;
+                } catch (err) { t = img; }
+            }
+            RB_NBC_NET.tinted = t; RB_NBC_NET.ready = true;
+        };
+        img.onerror = function () { console.log("[RB mod] network logo didn't load"); };
+        img.src = u;
+    }
+    return RB_NBC_NET.ready ? RB_NBC_NET.tinted : null;
+}
 function rbDrawNbc(c, st, now) {
-    var cx = 480, H = 40, half = 240, x0 = cx - half, y0 = 540 - 10 - 72, MR = 46.4, cyc = y0 + H / 2 + 5.6, taper = 36, R = RB_SB.R;
-    var divX = cx - 123.2, scoreX = cx - 84.8;                       // left-side positions, mirrored for the right
-    var panel = function () {
+    var L = RB_NBC, F = L.font, cx = 480, R = RB_SB.R || 1, i, k;
+    var K = RB_SB.tagK, tag = RB_SB.tagShown, tagSide = RB_SB.tagPoss === 1 ? 1 : 0;
+    var timeout = RB_SB.tagKindShown === "timeout", tagOn = K > 0.02 && !!tag;
+    // panel outline for side i (0 left, 1 right) down to y = bottom
+    var panel = function (i, bottom) {
+        var d = i === 0 ? -1 : 1, ex = cx + d * (L.outer - L.curveW), h = bottom - L.top;
         c.beginPath();
-        c.moveTo(cx, y0); c.lineTo(x0 + taper, y0);
-        c.ellipse(x0 + taper, y0 + H, taper, H, 0, -Math.PI / 2, -Math.PI, true);
-        c.lineTo(cx, y0 + H); c.closePath();
+        c.moveTo(cx, L.top); c.lineTo(ex, L.top);
+        if (i === 0) c.ellipse(ex, bottom, L.curveW, h, 0, -Math.PI / 2, -Math.PI, true);
+        else c.ellipse(ex, bottom, L.curveW, h, 0, -Math.PI / 2, 0, false);
+        c.lineTo(cx, bottom); c.closePath();
     };
-    var K = RB_SB.tagK, tag = RB_SB.tagShown, tagSide = RB_SB.tagPoss === 1 ? 1 : 0, tagText = null;
-    for (var i = 0; i < 2; i++) {
-        var p = rbCol(st.uid[i]).p;
+    var bottoms = [L.row1Bottom, L.row1Bottom];
+    if (tagOn) bottoms[tagSide] = L.row1Bottom + (L.possBottom - L.row1Bottom) * Math.min(1, K);
+    for (i = 0; i < 2; i++) {
+        var p = rbPanelCol(st.uid[i]), dir = i === 0 ? -1 : 1;
         c.save();
-        if (i === 1) { c.translate(cx * 2, 0); c.scale(-1, 1); }
-        // timeout lip under the score block
+        c.shadowColor = L.shadow.color; c.shadowBlur = L.shadow.blur * R;
+        panel(i, bottoms[i]); c.fillStyle = p; c.fill();
+        c.restore();
+        // logo inside the outer end, then the light rim, all clipped to the panel
         c.save();
-        c.shadowColor = "rgba(0,0,0,0.4)"; c.shadowBlur = 3 * R; c.shadowOffsetY = 1 * R;
-        rbRound(c, divX + 1.6, y0 + H - 4, cx - MR - divX - 0.4, 10.4, 3);
-        var lg = c.createLinearGradient(0, y0 + H, 0, y0 + H + 6.4);
-        lg.addColorStop(0, rbShade(p, -0.35)); lg.addColorStop(1, rbShade(p, -0.55));
-        c.fillStyle = lg; c.fill();
-        c.restore();
-        c.fillStyle = "rgba(190,215,245,0.5)"; c.fillRect(divX + 4, y0 + H + 5.8, cx - MR - divX - 6, 0.8);
-        for (var k = 0; k < 3; k++) {
-            rbRound(c, scoreX - 32.8 + k * 24, y0 + H + 1.7, 17.6, 2.6, 1.3);
-            c.fillStyle = k < st.to[i] ? "#dbe4f2" : "rgba(219,228,242,0.2)"; c.fill();
-        }
-        // down & distance tab above the team with the ball
-        if (K > 0.02 && tag && tagSide === i) {
-            var timeout = RB_SB.tagKindShown === "timeout", tw = 92, th = 15;
-            var tx = cx - 42 - tw, ty = y0 - th + 1 + (1 - K) * 10;
-            c.save();
-            c.globalAlpha *= K;
-            c.beginPath(); c.rect(tx - 4, y0 - th - 5, tw + 8, th + 6); c.clip();
-            c.shadowColor = "rgba(0,0,0,0.4)"; c.shadowBlur = 3 * R;
-            rbRound(c, tx, ty, tw, th + 6, 4);
-            var tg = c.createLinearGradient(0, ty, 0, ty + th);
-            if (timeout) { tg.addColorStop(0, "#e2334a"); tg.addColorStop(1, "#a50d22"); }
-            else { tg.addColorStop(0, "#2b3549"); tg.addColorStop(1, "#141a28"); }
-            c.fillStyle = tg; c.fill();
-            c.shadowColor = "transparent";
-            c.fillStyle = "rgba(200,215,235,0.55)"; c.fillRect(tx + 3, ty + 0.5, tw - 6, 1);
-            c.fillStyle = p; c.fillRect(tx, y0 - 2.2, tw, 2.2);
-            c.restore();
-            tagText = { x: i === 1 ? cx * 2 - (tx + tw / 2) : tx + tw / 2, y: ty + th / 2 + 0.5, a: K };
-        }
-        // the bar
-        c.save();
-        c.shadowColor = "rgba(0,0,0,0.45)"; c.shadowBlur = 6 * R; c.shadowOffsetY = 2 * R;
-        panel(); c.fillStyle = rbShade(p, -0.3); c.fill();
-        c.restore();
-        c.save();
-        panel(); c.clip();
-        var g = c.createLinearGradient(0, y0, 0, y0 + H);
-        g.addColorStop(0, rbShade(p, 0.34)); g.addColorStop(0.5, rbShade(p, 0.06)); g.addColorStop(1, rbShade(p, -0.22));
-        c.fillStyle = g; c.fillRect(x0, y0, cx - x0, H);
-        var sb = c.createLinearGradient(0, y0, 0, y0 + H);              // darker score block
-        sb.addColorStop(0, rbShade(p, 0.08)); sb.addColorStop(1, rbShade(p, -0.38));
-        c.fillStyle = sb; c.fillRect(divX, y0, cx - divX, H);
-        c.fillStyle = "rgba(255,255,255,0.35)"; c.fillRect(divX, y0 + 3, 1, H - 6);
-        c.fillStyle = "rgba(0,0,0,0.3)"; c.fillRect(divX - 1, y0 + 3, 1, H - 6);
-        var sh = c.createLinearGradient(0, y0, 0, y0 + H * 0.45);       // glassy top half
-        sh.addColorStop(0, "rgba(255,255,255,0.22)"); sh.addColorStop(1, "rgba(255,255,255,0)");
-        c.fillStyle = sh; c.fillRect(x0, y0, cx - x0, H * 0.45);
-        c.restore();
-        panel(); c.lineWidth = 1; c.strokeStyle = "rgba(225,240,255,0.5)"; c.stroke();
-        c.fillStyle = "rgba(200,228,255,0.65)"; c.fillRect(x0 + 4, y0 + H - 1, cx - x0 - 4, 1);   // bright bottom edge
-        c.restore();
-        // text (never mirrored)
-        var dir = i === 0 ? -1 : 1, tc = rbTextOn(p);
-        rbScoreAt(c, i, cx + dir * 84.8, y0 + 22.4, 25.6, tc, now, { font: RB_F.nbc, shadow: "rgba(0,0,0,0.3)", blur: 2 * R, dy: 1 * R, pop: true });
-        var edge = cx + dir * 139.2;
-        var logoW = rbDrawLogo(c, st.uid[i], edge, y0 + 16.8, 24, 76,
-              st.tla[i], 17.6, tc, i === 0 ? "right" : "left",
-              { font: RB_F.nbc, maxW: 76, shadow: "rgba(0,0,0,0.3)", blur: 2 * R, dy: 1 * R });
-        var tlaW = logoW > 0 ? logoW : Math.min(76, rbRunsWidth([[String(st.tla[i]), 1]], 17.6, 1, RB_F.nbc));
-        rbCap(c, st.rec[i], i === 0 ? edge : edge + tlaW / 2, y0 + 34, 8, tc, i === 0 ? "right" : "center", { font: RB_F.nbc });
-    }
-    if (tagText) {
-        c.save(); c.globalAlpha *= tagText.a;
-        rbRuns(c, rbOrdRuns(tag), tagText.x, tagText.y, 8, "#ffffff", "center", { font: RB_F.nbc, maxW: 84 });
+        panel(i, bottoms[i]); c.clip();
+        c.globalAlpha *= L.logo.alpha;
+        rbDrawLogoFit(c, st.uid[i], cx + dir * L.logo.dx, L.logo.cy, L.logo.w, L.logo.h, st.tla[i], 0.01, "rgba(0,0,0,0)", { font: F });
+        c.globalAlpha /= L.logo.alpha;
+        panel(i, bottoms[i]); c.lineWidth = L.rim.w * 2; c.strokeStyle = L.rim.color; c.stroke();
         c.restore();
     }
-    // clock medallion
+    for (i = 0; i < 2; i++) {
+        var d2 = i === 0 ? -1 : 1, scx = cx + d2 * L.score.dx;
+        // timeout dashes under the score
+        for (k = 0; k < 3; k++) {
+            c.fillStyle = k < st.to[i] ? L.dash.on : L.dash.off;
+            c.fillRect(scx + (k - 1) * L.dash.step - L.dash.w / 2, L.dash.y, L.dash.w, L.dash.h);
+        }
+        rbScoreAt(c, i, scx, L.score.cy, L.score.capH, L.score.color, now, { font: F, sx: L.score.sx, pop: true });
+        // abbreviation, anchored on its inner edge; record under it; seed in front of it (playoffs)
+        var nx = cx + d2 * L.name.dx;
+        var nameW = rbRuns(c, [[String(st.tla[i]), 1]], nx, L.name.cy, L.name.capH, L.name.color, i === 0 ? "right" : "left", { font: F, sx: L.name.sx, maxW: 110 });
+        rbCap(c, st.rec[i], cx + d2 * L.record.dx, L.record.cy, L.record.capH, L.record.color, i === 0 ? "right" : "left", { font: F, sx: L.record.sx });
+        var seed = st.seed ? st.seed[i] : 0;
+        if (seed) {
+            var sx0 = i === 0 ? nx - nameW - L.seed.gap : nx - L.seed.gap;
+            rbCap(c, String(seed), sx0, L.seed.cy, L.seed.capH, L.seed.color, "right", { font: F, sx: L.seed.sx });
+        }
+        // possession arrow between the score and the abbreviation
+        if (st.poss === i) {
+            var ax0 = cx + d2 * L.arrow.x0, ax1 = cx + d2 * L.arrow.x1;
+            c.beginPath(); c.moveTo(ax0, L.arrow.cy - L.arrow.h / 2); c.lineTo(ax1, L.arrow.cy); c.lineTo(ax0, L.arrow.cy + L.arrow.h / 2); c.closePath();
+            c.fillStyle = L.arrow.color; c.fill();
+        }
+    }
+    // second row under the team with the ball: down & distance between two small arrows
+    if (tagOn) {
+        var d3 = tagSide === 0 ? -1 : 1, rx = cx + d3 * L.row2.dx;
+        c.save();
+        c.globalAlpha *= K;
+        panel(tagSide, bottoms[tagSide]); c.clip();
+        rbRuns(c, [[String(tag), 1]], rx, L.row2.cy, L.row2.capH, timeout ? "#ff8a8a" : L.row2.color, "center", { font: F, sx: L.row2.sx, maxW: 120 });
+        c.fillStyle = L.row2.arrowColor;
+        for (k = -1; k <= 1; k += 2) {
+            var ax = rx + k * L.row2.arrowDx, aw = L.row2.arrowW * d3, ah = L.row2.arrowH;
+            c.beginPath(); c.moveTo(ax - aw / 2, L.row2.cy - ah / 2); c.lineTo(ax + aw / 2, L.row2.cy); c.lineTo(ax - aw / 2, L.row2.cy + ah / 2); c.closePath(); c.fill();
+        }
+        c.restore();
+    }
+    // clock medallion: grey ring, dark face, optional network logo, clock, quarter and play clock
+    var M = L.med;
     c.save();
-    c.shadowColor = "rgba(0,0,0,0.5)"; c.shadowBlur = 8 * R; c.shadowOffsetY = 2 * R;
-    c.beginPath(); c.arc(cx, cyc, MR, 0, Math.PI * 2);
-    var rg = c.createRadialGradient(cx, cyc - MR * 0.5, MR * 0.1, cx, cyc, MR);
-    rg.addColorStop(0, "#323d54"); rg.addColorStop(1, "#141b2a");
+    c.shadowColor = L.shadow.color; c.shadowBlur = L.shadow.blur * R;
+    c.beginPath(); c.ellipse(cx, M.cy, M.rx, M.ry, 0, 0, Math.PI * 2);
+    var rg = c.createLinearGradient(0, M.cy - M.ry, 0, M.cy + M.ry);
+    rg.addColorStop(0, M.ring[0]); rg.addColorStop(0.5, M.ring[1]); rg.addColorStop(1, M.ring[2]);
     c.fillStyle = rg; c.fill();
     c.restore();
-    c.save();
-    c.beginPath(); c.arc(cx, cyc, MR - 3, 0, Math.PI * 2); c.clip();
-    var gl = c.createLinearGradient(0, cyc - MR, 0, cyc - MR * 0.2);
-    gl.addColorStop(0, "rgba(255,255,255,0.14)"); gl.addColorStop(1, "rgba(255,255,255,0)");
-    c.fillStyle = gl; c.beginPath(); c.ellipse(cx, cyc - MR * 0.62, MR * 0.82, MR * 0.42, 0, 0, Math.PI * 2); c.fill();
-    c.restore();
-    var ring = c.createLinearGradient(0, cyc - MR, 0, cyc + MR);
-    ring.addColorStop(0, "#e9f0fa"); ring.addColorStop(0.5, "#8d9bb2"); ring.addColorStop(1, "#cdd8e8");
-    c.beginPath(); c.arc(cx, cyc, MR - 1.3, 0, Math.PI * 2); c.lineWidth = 2.6; c.strokeStyle = ring; c.stroke();
-    c.beginPath(); c.arc(cx, cyc, MR - 3.4, 0, Math.PI * 2); c.lineWidth = 0.8; c.strokeStyle = "rgba(0,0,0,0.6)"; c.stroke();
-    c.beginPath(); c.arc(cx, cyc, MR + 0.3, 0, Math.PI * 2); c.lineWidth = 0.8; c.strokeStyle = "rgba(0,0,0,0.45)"; c.stroke();
-    rbCap(c, rbClock(st), cx, cyc - 3.2, 16, st.clockColor, "center", { font: RB_F.nbc, maxW: MR * 2 - 18 });
-    c.fillStyle = "rgba(255,255,255,0.22)"; c.fillRect(cx - 36.8, cyc + 9.8, 73.6, 0.8);
-    var pcOn = RB_SB.pc >= 0 && tag && RB_SB.tagKindShown !== "timeout";
+    c.beginPath(); c.ellipse(cx, M.innerCy, M.innerRx, M.innerRy, 0, 0, Math.PI * 2);
+    c.fillStyle = M.fill; c.fill();
+    var net = rbNbcNetLogo();
+    if (net) {
+        var nw = net.naturalWidth || net.width, nh = net.naturalHeight || net.height, ns = Math.min(L.netLogo.w / nw, L.netLogo.h / nh);
+        c.drawImage(net, L.netLogo.cx - nw * ns / 2, L.netLogo.cy - nh * ns / 2, nw * ns, nh * ns);
+    }
+    rbCap(c, rbClock(st), cx + L.clock.dx, L.clock.cy, L.clock.capH, st.clockColor === "#ffffff" ? L.clock.color : st.clockColor, "center",
+          { font: F, sx: L.clock.sx, maxW: M.innerRx * 2 - 10 });
+    var q = rbOrd(st.qtr), qm = /^(\d)(ST|ND|RD|TH)$/.exec(q);
+    var qRuns = qm ? [[qm[1], 1], [qm[2], L.qtr.small, -(1 - L.qtr.small)]] : [[q, 1]];
+    var pcOn = RB_SB.pc >= 0 && tagOn && !timeout;
     if (pcOn) {
-        rbRuns(c, rbOrdRuns(rbOrd(st.qtr), true), cx - 19, cyc + 20.8, 11.2, "#ffffff", "center", { font: RB_F.nbc });
-        c.fillStyle = "rgba(255,255,255,0.3)"; c.fillRect(cx - 1.2, cyc + 14, 0.8, 13.6);
-        rbCap(c, String(RB_SB.pc), cx + 14.4, cyc + 20.8, 11.2, RB_SB.pc <= 5 ? "#ff5a5a" : "#ffffff", "center", { font: RB_F.nbc });
+        rbRuns(c, qRuns, cx + L.qtr.dx, L.qtr.cy, L.qtr.capH, L.qtr.color, "center", { font: F, sx: L.qtr.sx });
+        rbCap(c, String(RB_SB.pc), cx + L.pc.dx, L.pc.cy, L.pc.capH, RB_SB.pc <= 5 ? "#ff5a5a" : L.pc.color, "center", { font: F, sx: L.pc.sx });
     } else {
-        rbRuns(c, rbOrdRuns(rbOrd(st.qtr), true), cx, cyc + 20.8, 11.2, "#ffffff", "center", { font: RB_F.nbc });
+        rbRuns(c, qRuns, cx, L.qtr.cy, L.qtr.capH, L.qtr.color, "center", { font: F, sx: L.qtr.sx });
     }
 }
 
