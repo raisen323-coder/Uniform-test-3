@@ -1,68 +1,74 @@
 /* ===========================================================================
-   Retro Bowl mod: PLAYABLE DEFENSE  (loaded right after RetroBowl.js)
+   Retro Bowl mod: PLAYABLE DEFENSE, run by the game's own play engine
+   (loaded right after RetroBowl.js)
 
-   When the CPU has the ball the game normally simulates its drive with text
-   banners over an empty field. This plays that drive for real instead:
-     - you call a defense (coverage, blitzes), adjustments and a disguise,
-     - every defender gets a blue ring before the snap; tap/click the one you
-       want and his ring turns red,
-     - computer: WASD (or arrows) to move, Space to dive, E to switch player;
-       phone / iPad: your defender runs to wherever your finger is, double-tap
-       to dive, tap another defender to switch,
-     - the CPU offense picks plays by down, distance, field, clock and score,
-       reads the look you show before the snap, throws hot against blitzes,
-       goes through progressions, throws with lead, scrambles, and its ball
-       carriers juke and break tackles. It also notices if you blitz a lot.
-   When the drive ends (TD, field goal try, punt, turnover, end of quarter)
-   the result is handed back to the game's own drive code, so scoring, PATs,
-   kickoffs and the scoreboard all work the normal way.
+   When the CPU has the ball, the game used to simulate its drive with text.
+   Now the CPU's drive is played in the real engine, exactly like your own
+   offense: same players, animations, blocking, tackling, catches, camera,
+   down & distance and clock. The trick:
+     - the CPU's offense is driven by an AI "player" that feeds the engine the
+       same inputs you would (touch to snap, drag back and release to throw,
+       touch the back to hand off, W/S to make the runner cut),
+     - your own touches and keys go to the defender you picked instead.
+   You call a defense (coverage, blitzes), adjustments and a disguise; every
+   defender gets a blue ring before the snap; tap/click one and his ring
+   turns red. Computer: WASD/arrows move, E or Space switches to the man
+   nearest the ball. Phone/iPad: hold and drag, he runs to your finger.
 
-   Also here: red stars over the CPU's star defenders while you're on offense
-   (offense stars keep the game's yellow star).
+   Also: red stars over star defenders (the CPU's while you have the ball,
+   yours on defense) and yellow stars over the CPU's star skill players.
 
-   Hooks, all by wrapping functions the game calls by name:
-     _1E1  the match flow (CPU drive starts here)      _xG1  called every frame while the CPU has the ball
-     _yJ1  tap-to-skip of the drive text                _sb2  the field picture (players are drawn after it)
-     _7g1  a player's team colours (red stars)
+   Hooks (wrapping functions the game calls by name):
+     _1E1  drive flow            _v11  sets up each play       _pG1  every frame of a live play
+     _qA1  each player's move    _sb2  the field (rings)       _7g1  player colours (stars)
+     __w _zB _GA1 _Kw _Nw _rt1 _st1 _ts1 _vs1 and the view's mouse position: the inputs
    =========================================================================== */
 (function () {
     "use strict";
     var W = window;
-    if (typeof W._1E1 !== "function" || typeof W._sb2 !== "function" || typeof W._xG1 !== "function") return;
+    var NEED = ["_1E1", "_v11", "_qA1", "_pG1", "_sb2", "_7g1", "__w", "_zB", "_GA1", "_ts1", "_vs1", "_R71", "_it1"];
+    for (var n = 0; n < NEED.length; n++) if (typeof W[NEED[n]] !== "function") { console.log("[RB def] missing " + NEED[n]); return; }
 
-    /* ---------- field (room units): 20 per yard along the field, the width is squeezed ---------- */
-    var YD = 20, MID = 1300, TOP = 150, BOT = 452, CY = 301, ROOMW = 2600;
-    var POSN = { 1: "QB", 2: "RB", 3: "TE", 4: "WR", 5: "OL", 6: "DL", 7: "LB", 8: "CB", 9: "S", 10: "K" };
-    var SPR = { stand: 31, standBall: 32, qbWalk: 34, qbAim: 36, qbThrow: 37, run: 39, runBall: 40, getup: 42, catchJ: 47,
-                fall: 54, fallBall: 56, dive: 58, diveBall: 59, celebrate: 67, star: 75, ball: 4, slide: 263 };
-
-    var D = W.RB_DEF = { S: null, simDrive: -99, resume: null, ticking: false, err: null, log: [], auto: false, speed: 1,
-                         stats: { plays: 0, pass: 0, comp: 0, int: 0, sack: 0, run: 0, passYds: 0, runYds: 0, td: 0, drives: 0, fg: 0, punt: 0, downs: 0, to: 0, scr: 0, yds: [] },
-                         tend: { calls: 0, blitz: 0, man: 0, zone: 0, deep: 0 }, debug: {} };
-    var S = null;
+    var YD = 20, MID = 1300, TOP = 150, BOT = 452, CY = 301;
+    var E = W.RB_DEF = {
+        on: false, c: null, g: null, userDir: 1, phase: "", t0: 0, userId: -4, simDrive: -99, err: null, log: [], auto: false,
+        call: { play: "c3", adj: { cov: "norm", rush: "norm", spy: false }, dis: "none" }, lastCall: null,
+        A: { down: false, press: 0, sx: 240, sy: 135, wx: 0, wy: 0, keys: {} },
+        tend: { calls: 0, blitz: 0, man: 0 }, debug: {}, prev: {}, vel: {}, assign: {}
+    };
+    var A = E.A;
 
     function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
-    function rnd(a, b) { return a + Math.random() * (b - a); }
-    function dist(a, b) { var dx = a.x - b.x, dy = a.y - b.y; return Math.sqrt(dx * dx + dy * dy); }
     function hyp(x, y) { return Math.sqrt(x * x + y * y); }
     function chance(p) { return Math.random() < p; }
+    function now() { return performance.now(); }
     function pickW(list) { var t = 0, i; for (i = 0; i < list.length; i++) t += list[i][1]; var r = Math.random() * t; for (i = 0; i < list.length; i++) { r -= list[i][1]; if (r <= 0) return list[i][0]; } return list[0][0]; }
-    function say(s) { D.log.push(s); if (D.log.length > 80) D.log.shift(); }
-    function bgr(hex) { var n = parseInt(hex.slice(1), 16); return ((n & 255) << 16) | (n & 0xff00) | ((n >> 16) & 255); }
+    function say(s) { E.log.push(s); if (E.log.length > 80) E.log.shift(); }
+    function fail(err) { E.err = String(err && err.stack || err); console.log("[RB def] " + E.err); }
     function rating(e) { try { return rbEntryRating(e); } catch (x) { return 5; } }
+    function insts(o) { var r = [], L; try { L = _Qm(o) || []; } catch (x) { return r; } for (var k in L) if (L.hasOwnProperty(k)) r.push(L[k]); return r; }
+    function byId(id) { try { return (id > 0 && _2a1(id)) ? _Jm(E.c, E.c, id) : null; } catch (x) { return null; } }
+    function ball() { try { return _2a1(global._Rw) ? _Jm(E.c, E.c, global._Rw) : null; } catch (x) { return null; } }
+    function dir() { return (+E.c._uW || 1) >= 0 ? 1 : -1; }                // which way the CPU is going (during its drive)
+    function los() { return +E.c._Vg1 || MID; }
+    function depth(p) { return (p.x - los()) * dir() / YD; }                  // yards past the line
+    function role(p) { return +p._4r; }
+    function of() { return insts(102); }
+    function df() { return insts(103); }
+    function qb() { var L = of(); for (var i = 0; i < L.length; i++) if (role(L[i]) === 1) return L[i]; return null; }
 
     /* ======================================================================
-       Rosters, uniforms
+       Rosters, skin tones
        ====================================================================== */
     function teamUid(c, i) { try { return _5n(c._My[i], "uid"); } catch (x) { return -1; } }
     function teamName(c, i) { try { return String(_5n(c._My[i], "name")); } catch (x) { return "CPU"; } }
     function rosterFor(uid, g) {
-        try {                                                    // your own team: the players you actually have
+        try {
             if (g && uid == g._Er && g._sp) {
                 var n = _1n(g._sp), out = [];
                 for (var i = 0; i < n; i++) {
                     var p = _4n(g._sp, i), cond = +_5n(p, "condition");
-                    if (cond === cond && cond <= 0) continue;   // injured
+                    if (cond === cond && cond <= 0) continue;
                     out.push([+_5n(p, "position"), String(_5n(p, "fname") || ""), String(_5n(p, "lname") || ""),
                         +_5n(p, "skill") || 5, +_5n(p, "speed") || 5, +_5n(p, "strength") || 5, +_5n(p, "stamina") || 5,
                         [+_5n(p, "skin") || 0, 0, 0], 25, p]);
@@ -80,45 +86,28 @@
         while (out.length < n) out.push([pos, "", "", 4, 5, 5, 5, [1, 0, 0], 25]);
         return out;
     }
-    var SET1 = ["_Af1", "_y32", "_Bf1", "_Cf1", "_Df1", "_Ef1", "_z32", "_A32", "_B32"];
-    var SET2 = ["_Ff1", "_D32", "_Gf1", "_Hf1", "_If1", "_Jf1", "_E32", "_F32", "_G32"];
-    var KITF = ["_Ur", "_8g1", "_er", "_9g1", "_5s", "_ag1", "_bg1", "_cg1", "_dg1"];
     var SKIN = [[0.93, 0.76, 0.6], [0.73, 0.53, 0.34], [0.36, 0.2, 0.14]];
-    function makeKit(g, userSide, skin) {
-        var set = ((g._of1 == 0) === userSide) ? SET2 : SET1;      // same choice the game makes for its own players
-        var k = { x: 0, y: 0, _hg1: [0, 0, 0] };
-        for (var i = 0; i < 9; i++) k[KITF[i]] = g[set[i]];
-        var t = SKIN[clamp(skin | 0, 0, 2)];
-        k._eg1 = t[0]; k._fg1 = t[1]; k._gg1 = t[2];
+    function setSkin(p, e) {
+        var s = e && e[7] ? e[7][0] | 0 : 1, t = SKIN[clamp(s, 0, 2)];
         try {
-            var col = _Zx1(k, k, skin | 0);
-            var r = __x1(col) / 255, gg = _0y1(col) / 255, b = _1y1(col) / 255;
-            if (r === r && gg === gg && b === b) { k._eg1 = r; k._fg1 = gg; k._gg1 = b; }
+            var col = _Zx1(p, p, s), r = __x1(col) / 255, g = _0y1(col) / 255, b = _1y1(col) / 255;
+            if (r === r && g === g && b === b) t = [r, g, b];
         } catch (x) { }
-        return k;
-    }
-    function mkP(side, role, e, kit) {
-        return { side: side, role: role, pos: POSN[e[0]] || role, e: e,
-            name: (e[1] ? e[1].charAt(0) + ". " : "") + (e[2] || role),
-            spd: e[4], str: e[5], skl: e[3], star: rating(e) >= 9,
-            vmax: 150 + e[4] * 7, kit: kit,
-            x: 0, y: 0, vx: 0, vy: 0, dvx: 0, dvy: 0, face: 1, at: 0, z: 0,
-            down: 0, stum: 0, dive: 0, eng: null, engT: 0, shedCd: 0, tackCd: 0, jukeT: 0, jukeCd: 0, slow: 0,
-            a: null, route: null, ri: 0, hist: [], frame0: 0, anim: "" };
+        p._eg1 = t[0]; p._fg1 = t[1]; p._gg1 = t[2];
     }
 
     /* ======================================================================
-       Playbooks
+       Playbook
        ====================================================================== */
     var DPLAYS = [
         { k: "c2", n: "COVER 2", t: "ZONE", d: "Two safeties split the deep field, corners squat in the flats. Takes away outside throws; the seams are soft.", look: { hi: 2 } },
         { k: "c3", n: "COVER 3", t: "ZONE", d: "Corners and the free safety take deep thirds, four sit underneath. A solid all-round call.", look: { hi: 1 } },
         { k: "c4", n: "QUARTERS", t: "ZONE", d: "Four deep, three underneath. Kills the deep ball, gives up short completions.", look: { hi: 2 } },
         { k: "c1", n: "COVER 1", t: "MAN", d: "Man coverage across the board, a free safety deep and a robber in the middle.", look: { hi: 1 } },
-        { k: "c0", n: "COVER 0 BLITZ", t: "BLITZ", d: "Six rush, man everywhere, nobody deep. Get home fast or give up a big play.", look: { hi: 0, blitz: true } },
-        { k: "fz", n: "FIRE ZONE", t: "BLITZ", d: "A linebacker and the strong safety blitz while an end drops to the flat. Three deep, three under.", look: { hi: 1, blitz: true } },
-        { k: "nb", n: "NICKEL BLITZ", t: "BLITZ", d: "The slot defender comes off the edge. Man coverage with one safety deep.", look: { hi: 1 } },
-        { k: "rs", n: "RUN STOP", t: "RUN", d: "Safeties down, linebackers attack the line at the snap. Built for short yardage; risky against play action.", look: { hi: 0 } }
+        { k: "c0", n: "COVER 0 BLITZ", t: "BLITZ", d: "Extra rushers, man everywhere, nobody deep. Get home fast or give up a big play.", look: { hi: 0, blitz: true } },
+        { k: "fz", n: "FIRE ZONE", t: "BLITZ", d: "A linebacker and a safety blitz while an end drops to the flat. Three deep, three under.", look: { hi: 1, blitz: true } },
+        { k: "nb", n: "NICKEL BLITZ", t: "BLITZ", d: "A defensive back comes off the edge. Man coverage with one safety deep.", look: { hi: 1 } },
+        { k: "rs", n: "RUN STOP", t: "RUN", d: "Everyone down in the box, linebackers attack the line at the snap. Risky against play action.", look: { hi: 0 } }
     ];
     var DMAP = {}; DPLAYS.forEach(function (p) { DMAP[p.k] = p; });
     var ADJ = [
@@ -128,270 +117,57 @@
     ];
     var DISG = [["none", "NONE"], ["blitz", "SHOW BLITZ"], ["2high", "SHOW 2-HIGH"], ["press", "SHOW PRESS"]];
 
-    /* routes: [yards downfield, sideways units (+ = toward his sideline, - = toward the middle)] */
-    var ROUTES = {
-        go: [[1, 0], [45, 0]], seam: [[1, 0], [7, -10], [45, -16]], post: [[11, 0], [32, -130]],
-        corner: [[11, 0], [21, 100]], slant: [[2, 0], [13, -140]], quickout: [[4, 0], [4, 120]],
-        out: [[10, 0], [10, 150]], dig: [[12, 0], [12, -200]], curl: [[11, 0], [9, -14]],
-        hitch: [[6, 0], [5, 0]], flat: [[1, 40], [3, 160]], check: [[2, 32], [4, 42]],
-        wheel: [[1, 60], [4, 135], [32, 135]], drag: [[2, -10], [4, -260]], screen: [[-2, 85], [-1.5, 100]]
-    };
-    var SITS = { curl: 1, hitch: 1, check: 1, screen: 1 };
-    var QUICK = { slant: 1, hitch: 1, quickout: 1, flat: 1, drag: 1, check: 1, screen: 1 };
-    var OPLAYS = {
-        slants: { type: "pass", n: "Quick Slants", form: ["gun2x2", "gunTrips", "single"], r: { WR1: "slant", WR2: "slant", WR3: "quickout", TE: "hitch", RB: "check" }, prog: ["WR2", "WR1", "WR3", "TE", "RB"], drop: 3 },
-        smash: { type: "pass", n: "Smash", form: ["gun2x2", "single"], r: { WR1: "hitch", WR2: "hitch", WR3: "corner", TE: "corner", RB: "flat" }, prog: ["WR3", "WR1", "TE", "WR2", "RB"], drop: 5 },
-        verts: { type: "pass", n: "Four Verticals", form: ["gun2x2", "gunTrips"], r: { WR1: "go", WR2: "go", WR3: "seam", TE: "seam", RB: "check" }, prog: ["WR3", "TE", "WR1", "WR2", "RB"], drop: 5, deep: true },
-        mesh: { type: "pass", n: "Mesh", form: ["gun2x2", "gunTrips"], r: { WR1: "corner", WR2: "dig", WR3: "drag", TE: "drag", RB: "wheel" }, prog: ["WR3", "TE", "WR2", "WR1", "RB"], drop: 3 },
-        flood: { type: "pass", n: "Flood", form: ["gunTrips", "single"], r: { WR1: "post", WR2: "go", WR3: "out", TE: "flat", RB: "block" }, prog: ["WR3", "TE", "WR2", "WR1"], drop: 5 },
-        dagger: { type: "pass", n: "Dagger", form: ["gun2x2", "gunTrips"], r: { WR1: "go", WR2: "dig", WR3: "seam", TE: "curl", RB: "flat" }, prog: ["WR2", "WR3", "TE", "RB", "WR1"], drop: 5 },
-        pa: { type: "pass", n: "Play Action Shot", form: ["single", "heavy"], r: { WR1: "post", WR2: "corner", WR3: "drag", TE: "flat", RB: "fake" }, prog: ["WR1", "WR2", "WR3", "TE"], drop: 7, pa: true, deep: true },
-        screen: { type: "pass", n: "RB Screen", form: ["gun2x2", "single"], r: { WR1: "block", WR2: "block", WR3: "block", TE: "flat", RB: "screen" }, prog: ["RB", "TE"], drop: 5, screen: true },
-        inside: { type: "run", n: "Inside Zone", form: ["single", "gun2x2", "heavy"], gap: 0 },
-        outside: { type: "run", n: "Outside Zone", form: ["single", "gunTrips"], gap: 1 },
-        draw: { type: "run", n: "Draw", form: ["gun2x2", "gunTrips"], gap: 0, draw: true },
-        sneak: { type: "run", n: "QB Sneak", form: ["heavy"], gap: 0, qb: true }
-    };
-
     /* ======================================================================
-       Drive start / end
+       Drive start / stop
        ====================================================================== */
     function enabled(c) {
         try {
             var g = _Jm(c, c, 92);
             if (g._LF) return false;                                 // practice
             if (_4C(c, c)) return false;                             // the game is simming everything
-            if (_5n(c._My[c._Mo ? 1 : 0], "uid") == g._Er) return false;   // that's your own team
+            if (_5n(c._My[c._Mo ? 1 : 0], "uid") == g._Er) return false;
             var cur = (typeof rbSetCur === "function") ? rbSetCur() : {};
             return cur.def !== false;
         } catch (x) { return false; }
     }
-    function cam() { return _Vo._G52[0]; }
-
-    function startDrive(c) {
+    function engStart(c) {
         var g = _Jm(c, c, 92);
-        var offI = c._Mo ? 1 : 0, defI = offI ? 0 : 1;
-        var offUid = teamUid(c, offI), defUid = teamUid(c, defI);
-        var offR = rosterFor(offUid, g), defR = rosterFor(defUid, g);
-        var userDefends = defI == c._No;
-        S = D.S = {
-            c: c, g: g, offI: offI, defI: defI, offUid: offUid, defUid: defUid,
-            offName: teamName(c, offI), defName: teamName(c, defI),
-            spot: clamp(+c._r11 || -15, -49, 49), down: 1, togo: 10, by: 301, aE1: c._aE1,
-            phase: "intro", t: 0, clockAcc: 0, plays: 0, user: null, msgT: 0,
-            call: D.lastCall || { play: "c3", adj: { cov: "norm", rush: "norm", spy: false }, dis: "none" },
-            O: {}, Dn: {}, OL: [], DL: [], all: [], ball: null, off: null,
-            cam0: null, camX: 0, camY: 0, vw: 768, vh: 432
-        };
-        // carry on from where the quarter ended
-        var R = D.resume;
-        if (R && R.aE1 === c._aE1 && R.Mo === c._Mo) { S.down = R.down; S.togo = R.togo; S.spot = clamp(+c._r11, -49, 49); }
-        D.resume = null;
-        // players
-        var kO = function (e) { return makeKit(g, !userDefends, e[7] ? e[7][0] : 1); };
-        var kD = function (e) { return makeKit(g, userDefends, e[7] ? e[7][0] : 1); };
-        var qb = pickPos(offR, 1, 1)[0], rb = pickPos(offR, 2, 1)[0], te = pickPos(offR, 3, 1)[0];
-        var wr = pickPos(offR, 4, 3), ol = pickPos(offR, 5, 5);
-        var dl = pickPos(defR, 6, 4), lb = pickPos(defR, 7, 3), cb = pickPos(defR, 8, 2), sf = pickPos(defR, 9, 2);
-        var add = function (side, role, e, kit) { var p = mkP(side, role, e, kit); (side === "O" ? S.O : S.Dn)[role] = p; S.all.push(p); return p; };
-        add("O", "QB", qb, kO(qb)); add("O", "RB", rb, kO(rb)); add("O", "TE", te, kO(te));
-        add("O", "WR1", wr[0], kO(wr[0])); add("O", "WR2", wr[1], kO(wr[1])); add("O", "WR3", wr[2], kO(wr[2]));
-        ["LT", "LG", "C", "RG", "RT"].forEach(function (r, i) { S.OL.push(add("O", r, ol[i], kO(ol[i]))); });
-        // the best edge rushers play end
-        dl.sort(function (a, b) { return (b[4] + b[3]) - (a[4] + a[3]); });
-        ["DE1", "DE2", "DT1", "DT2"].forEach(function (r, i) { S.DL.push(add("D", r, dl[i], kD(dl[i]))); });
-        ["WLB", "MLB", "SLB"].forEach(function (r, i) { add("D", r, lb[i], kD(lb[i])); });
-        add("D", "CB1", cb[0], kD(cb[0])); add("D", "CB2", cb[1], kD(cb[1]));
-        add("D", "FS", sf[0], kD(sf[0])); add("D", "SS", sf[1], kD(sf[1]));
-        S.userDefends = userDefends;
-        // camera
-        var cm = cam();
-        S.cam0 = [_T52(cm), _V52(cm), _I52(cm), _K52(cm)];
+        E.c = c; E.g = g; E.userDir = c._uW; c._uW = -c._uW;      // the engine sets plays up for the team going this way
+        var offI = c._Mo ? 1 : 0;
+        E.offI = offI; E.defI = offI ? 0 : 1;
+        E.offUid = teamUid(c, offI); E.defUid = teamUid(c, E.defI);
+        E.offName = teamName(c, offI); E.defName = teamName(c, E.defI);
+        E.offR = rosterFor(E.offUid, g); E.defR = rosterFor(E.defUid, g);
+        E.on = true; E.phase = "setup";
         c._mE1 = "";
-        say("drive start " + S.offName + " spot " + S.spot + " " + S.down + "&" + S.togo);
-        ui(); uiBanner(S.offName.toUpperCase() + " BALL", "YOUR DEFENSE IS UP", 1.8);
-        setupPlay();
-        camFollow(true);
+        c._qA = 2;                                                   // a live play, the same way your own drives start
+        installView();
+        ui(); uiBanner(E.offName.toUpperCase() + " BALL", "YOUR DEFENSE IS UP", 1.8);
+        say("start " + E.offName + " at " + c._r11);
         return true;
     }
-
-    /* hand the drive back to the game */
-    function endDrive(kind, info) {
-        var c = S.c;
-        info = info || {};
-        say("drive end: " + kind + " spot " + S.spot);
-        D.stats.drives++; if (kind === "fg") D.stats.fg++; if (kind === "punt") D.stats.punt++; if (kind === "downs") D.stats.downs++;
-        var cm = cam();
-        uiHide();
-        var spot = clamp(Math.round(S.spot), -49, 49);
-        S = D.S = null;
-        c._mE1 = "";
-        c._Oo = 1; c._ky = 10;
-        try {
-            switch (kind) {
-                case "td": c._r11 = 50; c._vE1 = 0; c._3C = 9; o1E1(c, c); break;
-                case "fg": c._r11 = spot; c._3C = 6; o1E1(c, c); break;
-                case "punt": c._r11 = spot; c._3C = 5; o1E1(c, c); break;
-                case "downs": c._r11 = spot; c._Oo = 5; c._3C = 22; o1E1(c, c); break;
-                case "turnover":                                    // you have the ball where the return ended
-                    c._r11 = spot; _oE1(c, c); o1E1(c, c); break;
-                case "pick6":
-                    c._Mo = c._No; c._r11 = 50; c._vE1 = 0; c._3C = 9; o1E1(c, c); break;
-                case "safety":
-                    c._fE1[c._No] = (+c._fE1[c._No] || 0) + 2;
-                    c._r11 = -30; c._3C = 5; o1E1(c, c); break;
-                case "quarter":
-                    D.resume = { aE1: c._aE1, Mo: c._Mo, down: info.down, togo: info.togo };
-                    c._r11 = spot; c._3C = 2; o1E1(c, c); break;
-                case "sim": default:
-                    D.simDrive = c._aE1; c._r11 = spot; c._3C = 4; o1E1(c, c); break;
-            }
-        } catch (err) {
-            D.err = "endDrive " + kind + ": " + err; console.log("[RB def] " + D.err);
-        }
+    function engStop(why) {
+        if (!E.on) return;
+        E.c._uW = E.userDir;
+        E.on = false; E.phase = ""; E.userId = -4;
+        inputClear(); uiHide();
+        say("stop: " + why);
     }
-    function bail(err) {
-        D.err = String(err && err.stack || err); console.log("[RB def] error, handing the drive back to the game: " + D.err);
-        try { if (S) endDrive("sim"); } catch (x) { S = D.S = null; }
+    function clearPlay() {                                           // take the play's players and ball off the field
+        [102, 103, 105, 106].forEach(function (o) { insts(o).forEach(function (p) { try { _wz(p); } catch (x) { } }); });
     }
-
-    /* ======================================================================
-       Play setup
-       ====================================================================== */
-    function losX() { return MID + S.d * S.spot * YD; }
-    function spotX(sp) { return MID + S.d * sp * YD; }
-    function fx(yards) { return losX() + S.d * yards * YD; }           // + = downfield for the offense
-    function put(p, yards, y) { p.x = fx(yards); p.y = clamp(y, TOP + 6, BOT - 6); p.vx = p.vy = p.dvx = p.dvy = 0; }
-    function depthOf(p) { return (p.x - losX()) * S.d / YD; }           // yards past the line (offense view)
-
-    function setupPlay() {
-        var c = S.c;
-        S.d = -(+c._uW || 1) >= 0 ? 1 : -1;                              // the CPU attacks the other way from you
-        S.phase = "presnap0"; S.t = 0;
-        S.ball = { st: "held", h: null, x: 0, y: 0, z: 0, t: 0, T: 0, tx: 0, ty: 0, sx: 0, sy: 0, peak: 0, tgt: null, by: null };
-        S.all.forEach(function (p) {
-            p.down = 0; p.stum = 0; p.dive = 0; p.eng = null; p.engT = 0; p.tackCd = 0; p.jukeT = 0; p.jukeCd = 0; p.slow = 0;
-            p.a = null; p.route = null; p.ri = 0; p.hist = []; p.z = 0; p.anim = ""; p.at = 0; p.shedCd = 0; p.bite = 0;
-        });
-        S.user = null; S.res = null; S.thrown = false; S.caught = false; S.runSeen = false; S.past = false;
-        S.off = chooseOffense();
-        alignOffense(S.off.form);
-        S.call = JSON.parse(JSON.stringify(D.lastCall || S.call));
-        alignDefense(lookFor(S.call));
-        c._Oo = S.down; c._ky = S.togo;
-        S.ball.h = S.O.C; S.ball.x = S.O.C.x; S.ball.y = S.O.C.y;
-    }
-
-    function alignOffense(form) {
-        var O = S.O, by = S.by;
-        var wide = function (s) { return clamp(by + s * 132, TOP + 22, BOT - 22); };
-        var slot = function (s) { return clamp(by + s * 80, TOP + 42, BOT - 42); };
-        var ss = S.strong = (by < CY ? 1 : -1);                         // the wide side of the field
-        put(O.LT, -1, by - 30 * ss); put(O.LG, -1, by - 15 * ss); put(O.C, -0.6, by); put(O.RG, -1, by + 15 * ss); put(O.RT, -1, by + 30 * ss);
-        put(O.WR1, -1, wide(-1)); put(O.WR2, -1, wide(1));
-        switch (form) {
-            case "gunTrips":
-                put(O.QB, -5, by); put(O.RB, -5, by - ss * 24);
-                put(O.WR3, -1, slot(ss)); put(O.TE, -1, by + ss * 46);
-                if (ss > 0) put(O.WR2, -1, wide(1)); else put(O.WR1, -1, wide(-1));
-                break;
-            case "single":
-                put(O.QB, -1.4, by); put(O.RB, -6.5, by);
-                put(O.WR3, -1, slot(-ss)); put(O.TE, -1, by + ss * 46);
-                break;
-            case "heavy":
-                put(O.QB, -1.4, by); put(O.RB, -6, by);
-                put(O.TE, -1, by + ss * 46); put(O.WR3, -1, by - ss * 50);
-                put(O.WR1, -1, clamp(by - 104, TOP + 20, BOT - 20)); put(O.WR2, -1, clamp(by + 104, TOP + 20, BOT - 20));
-                break;
-            default:   // gun2x2
-                put(O.QB, -5, by); put(O.RB, -5, by + ss * 24);
-                put(O.WR3, -1, slot(-ss)); put(O.TE, -1, by + ss * 46);
-        }
-        S.all.forEach(function (p) { if (p.side === "O") { p.face = S.d; p.frame0 = (p.role === "QB") ? 2 : (/LT|LG|^C$|RG|RT/.test(p.role) ? 1 : 0); } });
-        S.form = form;
-    }
-
-    /* the look the defense shows before the snap */
-    function lookFor(call) {
-        var base = DMAP[call.play].look, L = { hi: base.hi, blitz: !!base.blitz, press: call.adj.cov === "press" };
-        if (call.dis === "blitz") L.blitz = true;
-        if (call.dis === "2high") { L.hi = 2; L.blitz = false; }
-        if (call.dis === "press") { L.press = true; L.hi = Math.min(L.hi, 1); }
-        return L;
-    }
-    function put2(p, yards, y) { put(p, yards, y); p.face = -S.d; p.frame0 = /^D[ET]/.test(p.role) ? 1 : 0; }
-    function alignDefense(L) {
-        var Dd = S.Dn, O = S.O, by = S.by, cov = S.call.adj.cov;
-        put2(Dd.DE1, 1, by - 46); put2(Dd.DT1, 1, by - 13); put2(Dd.DT2, 1, by + 13); put2(Dd.DE2, 1, by + 46);
-        var cbd = L.press ? 1.2 : (cov === "off" ? 8 : 5.5);
-        put2(Dd.CB1, cbd, O.WR1.y + 7); put2(Dd.CB2, cbd, O.WR2.y - 7);
-        put2(Dd.WLB, 4.5, by - 40); put2(Dd.MLB, 5, by); put2(Dd.SLB, 4.5, by + 40);
-        var slotSide = O.WR3.y < by ? -1 : 1;
-        if (L.hi === 2) {
-            put2(Dd.FS, 13, CY - 88); put2(Dd.SS, 13, CY + 88);
-            put2(slotSide < 0 ? Dd.WLB : Dd.SLB, 4, O.WR3.y - slotSide * 8);   // a backer walks out over the slot
-        } else if (L.hi === 1) {
-            put2(Dd.FS, 14, CY); put2(Dd.SS, 6, O.WR3.y - slotSide * 6);
-        } else {
-            put2(Dd.FS, 6.5, O.WR3.y - slotSide * 6); put2(Dd.SS, 5.5, O.TE.y + (O.TE.y < by ? -6 : 6));
-        }
-        if (L.blitz) {
-            put2(Dd.WLB, 1.8, by - 24); put2(Dd.SLB, 1.8, by + 24); put2(Dd.MLB, 3, by);
-            if (L.hi < 2) put2(Dd.SS, 2.5, by + (O.TE.y < by ? -62 : 62));
-        }
-        if (S.call.play === "rs") { put2(Dd.WLB, 3.5, by - 30); put2(Dd.MLB, 3.8, by); put2(Dd.SLB, 3.5, by + 30); }
-        S.shown = L;
-    }
-
-    /* what the QB sees before the snap (from where the defenders actually stand) */
-    function readLook() {
-        var deep = 0, box = 0, press = 0, by = S.by;
-        ["WLB", "MLB", "SLB", "CB1", "CB2", "FS", "SS"].forEach(function (r) {
-            var p = S.Dn[r], dd = depthOf(p);
-            if (dd > 10) deep++;
-            if (dd < 3.2 && Math.abs(p.y - by) < 75) box++;
-            if (/CB/.test(r) && dd < 2.2) press++;
-        });
-        return { hi: Math.min(2, deep), blitz: box >= 2, press: press >= 1 };
-    }
-
-    /* ======================================================================
-       CPU offense: play calling
-       ====================================================================== */
-    function score(i) { return +S.c._fE1[i] || 0; }
-    function clockSecs() { return (+S.c._yt1 || 0) * 60 + (+S.c._zt1 || 0); }
-    function chooseOffense() {
-        var dn = S.down, tg = S.togo, sp = S.spot, q = +S.c._rV || 1, secs = clockSecs();
-        var diff = score(S.offI) - score(S.defI);
-        var T = D.tend, blitzy = T.calls >= 4 && T.blitz / T.calls > 0.4, manny = T.calls >= 4 && T.man / T.calls > 0.45;
-        var hurry = (q === 2 || q >= 4) && secs < 100 && (diff <= 0 || q === 2);
-        var milk = q >= 4 && diff > 0 && secs < 260;
-        var pRun = 0.46;
-        if (tg >= 8) pRun = 0.24;
-        if (tg <= 2) pRun = 0.62;
-        if (dn === 3 && tg >= 4) pRun = 0.1;
-        if (dn === 4) pRun = tg <= 1 ? 0.6 : 0.15;
-        if (hurry) pRun = 0.07;
-        if (milk) pRun = 0.78;
-        var k;
-        if (sp >= 48 && tg <= 2 && chance(0.4)) k = "sneak";
-        else if (chance(pRun)) k = pickW([["inside", 0.45], ["outside", 0.35], ["draw", tg >= 6 || blitzy ? 0.35 : 0.12]]);
-        else if (tg <= 4) k = pickW([["slants", 0.3], ["mesh", manny ? 0.4 : 0.22], ["smash", 0.2], ["screen", blitzy ? 0.3 : 0.08], ["flood", 0.14]]);
-        else if (tg <= 9) k = pickW([["smash", 0.2], ["dagger", 0.24], ["flood", 0.2], ["mesh", manny ? 0.3 : 0.14], ["pa", pRun > 0.4 ? 0.14 : 0.06], ["screen", blitzy ? 0.25 : 0.08], ["slants", blitzy ? 0.2 : 0.06]]);
-        else k = pickW([["verts", 0.3], ["dagger", 0.24], ["flood", 0.18], ["pa", 0.08], ["screen", blitzy ? 0.28 : 0.1]]);
-        if (sp >= 38 && k === "verts") k = "smash";                       // red zone: no room for four verticals
-        if (D.forceOff && OPLAYS[D.forceOff]) k = D.forceOff;
-        var P = OPLAYS[k];
-        return { k: k, P: P, form: P.form[(Math.random() * P.form.length) | 0], hurry: hurry, milk: milk };
+    function simRest() {
+        var c = E.c;
+        engStop("sim");
+        clearPlay();
+        E.simDrive = c._aE1; c._qA = 1; c._3C = 4; o1E1(c, c);
     }
 
     /* fourth down: kick, punt or go */
     function fourthDown() {
-        var sp = S.spot, tg = S.togo, q = +S.c._rV || 1, secs = clockSecs();
-        var diff = score(S.offI) - score(S.defI);
-        var desperate = q >= 4 && secs < 180 && diff < 0 && !(sp >= 15 && diff >= -3);
-        if (desperate) return "go";
+        var c = E.c, sp = +c._r11, tg = +c._ky, q = +c._rV || 1, secs = (+c._yt1 || 0) * 60 + (+c._zt1 || 0);
+        var diff = (+c._fE1[E.offI] || 0) - (+c._fE1[E.defI] || 0);
+        if (q >= 4 && secs < 180 && diff < 0 && !(sp >= 15 && diff >= -3)) return "go";
         if (sp >= 15) return (tg <= 1 && sp >= 44 && chance(0.4)) ? "go" : "fg";
         if (tg <= 1 && sp >= -5 && chance(0.55)) return "go";
         if (tg <= 2 && sp >= 5 && chance(0.4)) return "go";
@@ -399,853 +175,445 @@
     }
 
     /* ======================================================================
-       The snap: assignments
+       Each play
        ====================================================================== */
-    function snap() {
-        var O = S.O, Dn = S.Dn, P = S.off.P;
-        S.phase = "live"; S.t = 0; S.plays++;
-        S.shownRead = readLook();
-        var real = DMAP[S.call.play].look;
-        S.fooled = S.call.dis !== "none" && (S.shownRead.blitz !== !!real.blitz || S.shownRead.hi !== real.hi);
-        // audibles: the QB checks into something better for the look he sees
-        var qs = O.QB.skl;
-        if (S.shownRead.blitz && P.type === "pass" && !QUICK[P.r[P.prog[0]]] && chance(0.25 + qs * 0.05)) { S.off.k = "slants"; S.off.P = OPLAYS.slants; S.audible = "HOT ROUTE"; }
-        else if (S.shownRead.blitz && P.type === "run" && chance(0.15 + qs * 0.03)) { S.off.k = "screen"; S.off.P = OPLAYS.screen; S.audible = "AUDIBLE: SCREEN"; }
-        else if (!S.shownRead.blitz && S.shownRead.hi === 2 && P.type === "pass" && S.togo <= 3 && chance(0.2 + qs * 0.02)) { S.off.k = "inside"; S.off.P = OPLAYS.inside; S.audible = "AUDIBLE: RUN"; }
-        else S.audible = "";
-        P = S.off.P;
-        // tendencies (the CPU learns what you like to call)
-        var T = D.tend, dp = DMAP[S.call.play];
-        T.calls++; if (dp.t === "BLITZ") T.blitz++; if (dp.t === "MAN" || S.call.play === "c0" || S.call.play === "nb") T.man++; if (dp.t === "ZONE") T.zone++;
-        D.lastCall = JSON.parse(JSON.stringify(S.call));
-        // offense jobs
-        var hot = S.shownRead.blitz;
-        S.qb = { mode: "drop", readI: 0, readT: 0, dropT: P.drop === 3 ? 0.5 : (P.drop === 5 ? 0.8 : 1.1), held: 0, faked: false,
-                 handT: P.type === "run" ? (S.form === "gun2x2" || S.form === "gunTrips" ? 0.3 : 0.42) : -1,
-                 recog: 0.25 + (10 - qs) * 0.07, scramble: false, prog: (P.prog || []).slice() };
-        if (hot && P.type === "pass" && !P.screen) {                // hot: quickest route first, RB stays in
-            S.qb.prog.sort(function (a, b) { return (QUICK[P.r[b]] ? 1 : 0) - (QUICK[P.r[a]] ? 1 : 0); });
-            S.qb.dropT = Math.min(S.qb.dropT, 0.55);
-        }
-        ["WR1", "WR2", "WR3", "TE", "RB"].forEach(function (r) {
-            var p = O[r], rt = P.type === "pass" ? P.r[r] : (r === "RB" ? null : (r === "TE" ? "block" : "block"));
-            if (r === "RB" && hot && P.type === "pass" && rt !== "screen") rt = "block";
-            if (P.type === "run" && /WR/.test(r)) rt = "stalk";
-            if (P.type === "run" && r === "TE") rt = "runblock";
-            p.a = { t: rt || "carry" };
-            if (ROUTES[rt]) {
-                var side = p.y >= S.by ? 1 : -1;
-                if (r === "RB") side = S.strong;
-                p.route = ROUTES[rt].map(function (w) { return { x: p.x + S.d * w[0] * YD, y: clamp(p.y + side * w[1], TOP + 14, BOT - 14) }; });
-                p.ri = 0; p.sit = !!SITS[rt];
-            }
+    function setupPlay() {
+        var c = E.c;
+        E.phase = "call"; E.t0 = now(); E.userId = -4; E.pickT = 0; E.snapT = 0; E.qb = null; E.assign = {}; E.prev = {}; E.vel = {};
+        inputClear();
+        // the offense on the field is the CPU's: their faces, their QB's arm, none of your names or stats
+        var O = of().sort(function (a, b) { return a.y - b.y; });
+        var qbE = pickPos(E.offR, 1, 1)[0], rbE = pickPos(E.offR, 2, 1)[0], teE = pickPos(E.offR, 3, 1)[0];
+        var wrE = pickPos(E.offR, 4, 3), olE = pickPos(E.offR, 5, 6), wi = 0, oi = 0;
+        O.forEach(function (p) {
+            var r = role(p), e = r === 1 ? qbE : r === 2 ? rbE : r === 3 ? teE : r === 4 ? wrE[wi++ % 3] : olE[oi++ % 6];
+            p._4q = -4; p._2y1 = ""; p.rbE = e; p.rbStar = r <= 4 && rating(e) >= 9;
+            setSkin(p, e);
+            if (r === 1) p._nt1 = 0.085 + e[3] * 0.0038;
         });
-        if (P.type === "run") {
-            var car = P.qb ? O.QB : O.RB;
-            S.qb.carrier = car;
-            var gapY = S.by + (P.gap ? S.strong * 72 : S.strong * 14 * (chance(0.5) ? 1 : -1));
-            S.runGapY = gapY;
-            O.RB.a = { t: P.qb ? "lead" : "mesh" };
-        }
-        S.OL.forEach(function (p) { p.a = { t: P.type === "run" ? "runblock" : (P.screen ? "screenblock" : "pass") }; });
-        if (P.pa) O.RB.a = { t: "fake" };
-        // defense jobs
-        assignDefense();
-        // press jams at the line
-        ["CB1", "CB2"].forEach(function (r) {
-            var cb = Dn[r], wr = r === "CB1" ? O.WR1 : O.WR2;
-            if (depthOf(cb) < 2 && dist(cb, wr) < 70) {
-                var win = (cb.str + cb.skl + rnd(0, 6)) - (wr.str + wr.skl * 0.5 + wr.spd * 0.5 + rnd(0, 6));
-                if (win > 0) wr.slow = 0.45; else cb.stum = 0.35;
-            }
+        // your defense: your players' faces
+        var dl = pickPos(E.defR, 6, 4), lb = pickPos(E.defR, 7, 3), cb = pickPos(E.defR, 8, 2), sf = pickPos(E.defR, 9, 2);
+        var lbs = lb.concat([sf[1]]), di = { 6: 0, 7: 0, 8: 0, 9: 0 };
+        df().sort(function (a, b) { return a.y - b.y; }).forEach(function (p) {
+            var r = role(p), e = r === 6 ? dl[di[6]++ % 4] : r === 7 ? lbs[di[7]++ % 4] : r === 8 ? cb[di[8]++ % 2] : sf[0];
+            p.rbE = e; p.rbStar = rating(e) >= 9; p.home = { x: p.x, y: p.y };
+            setSkin(p, e);
         });
-        S.ball.h = (S.qb.handT > 0 && S.off.P.qb) ? O.QB : O.QB;
-        if (!S.user) selectUser(Dn.MLB);
-        if (S.audible) uiBanner(S.audible, "", 1.1);
-        D.snaps = (D.snaps || 0) + 1;
-        if (D.snaps <= 3) {                                      // a reminder of the controls on your first few snaps
-            var touch = W.matchMedia && W.matchMedia("(pointer: coarse)").matches;
-            uiHint(touch ? "HOLD AND DRAG TO RUN · <em>DOUBLE-TAP</em> TO DIVE · TAP A TEAMMATE TO SWITCH"
-                         : "<em>WASD</em> MOVE · <em>SPACE</em> DIVE · <em>E</em> SWITCH TO THE MAN NEAREST THE BALL");
-            clearTimeout(D.hintT); D.hintT = setTimeout(function () { if (S) uiHint(""); }, 3200);
-        } else uiHint("");
+        E.call = JSON.parse(JSON.stringify(E.lastCall || E.call));
+        E.down = +c._Oo; E.togo = +c._ky; E.spot = +c._r11;
+        uiCall();
     }
 
+    /* defenders by job: the engine plays 4 DL, 4 LB, 2 CB, 1 S */
+    function slots() {
+        var D = df(), s = {};
+        var dl = D.filter(function (p) { return role(p) === 6; }).sort(function (a, b) { return a.y - b.y; });
+        var lb = D.filter(function (p) { return role(p) === 7; }).sort(function (a, b) { return depth(a) - depth(b); });
+        var cb = D.filter(function (p) { return role(p) === 8; }).sort(function (a, b) { return a.y - b.y; });
+        var sf = D.filter(function (p) { return role(p) === 9; });
+        var box = lb.slice(0, 3).sort(function (a, b) { return a.y - b.y; });
+        s.DE1 = dl[0]; s.DT1 = dl[1]; s.DT2 = dl[2]; s.DE2 = dl[dl.length - 1];
+        s.WLB = box[0]; s.MLB = box[1]; s.SLB = box[2]; s.SS = lb[3] || sf[1]; s.FS = sf[0] || lb[3];
+        s.CB1 = cb[0]; s.CB2 = cb[1] || cb[0];
+        var O = of();
+        var wr = O.filter(function (p) { return role(p) === 4; }).sort(function (a, b) { return a.y - b.y; });
+        s.WR1 = wr[0]; s.WR2 = wr[wr.length - 1];
+        s.TE = O.filter(function (p) { return role(p) === 3; })[0] || wr[1];
+        s.RB = O.filter(function (p) { return role(p) === 2; })[0];
+        s.QB = qb();
+        return s;
+    }
+    function lookFor(call) {
+        var base = DMAP[call.play].look, L = { hi: base.hi, blitz: !!base.blitz, press: call.adj.cov === "press", off: call.adj.cov === "off" };
+        if (call.dis === "blitz") L.blitz = true;
+        if (call.dis === "2high") { L.hi = 2; L.blitz = false; }
+        if (call.dis === "press") { L.press = true; L.hi = Math.min(L.hi, 1); }
+        return L;
+    }
+    function place(p, yards, y) { if (!p) return; p.x = los() + dir() * yards * YD; p.y = clamp(y, TOP + 6, BOT - 6); }
+    /* line the defense up in the look you chose (what the QB sees before the snap) */
+    function showLook() {
+        var s = slots(), L = lookFor(E.call), by = +E.c._Xg1 || CY;
+        df().forEach(function (p) { if (p.home) { p.x = p.home.x; p.y = p.home.y; } });
+        if (L.press) { if (s.WR1) place(s.CB1, 1.1, s.WR1.y + 6); if (s.WR2) place(s.CB2, 1.1, s.WR2.y - 6); }
+        else if (L.off) { if (s.WR1) place(s.CB1, 8, s.WR1.y + 6); if (s.WR2) place(s.CB2, 8, s.WR2.y - 6); }
+        if (L.hi === 2) { place(s.FS, 13, CY - 88); place(s.SS, 13, CY + 88); }
+        else if (L.hi === 1) { place(s.FS, 14, CY); place(s.SS, 6, s.TE ? s.TE.y : by + 40); }
+        else { place(s.FS, 6, s.WR1 ? (s.WR1.y + by) / 2 : by - 70); place(s.SS, 5, s.TE ? s.TE.y : by + 40); }
+        if (L.blitz) { place(s.WLB, 1.6, by - 24); place(s.SLB, 1.6, by + 24); place(s.MLB, 3, by); }
+        if (E.call.play === "rs") { place(s.WLB, 3.2, by - 30); place(s.MLB, 3.5, by); place(s.SLB, 3.2, by + 30); }
+    }
+    /* what the QB sees before the snap */
+    function readLook() {
+        var deep = 0, box = 0, press = 0, by = +E.c._Xg1 || CY;
+        df().forEach(function (p) {
+            if (role(p) === 6) return;
+            var d = depth(p);
+            if (d > 10) deep++;
+            if (d < 3.2 && Math.abs(p.y - by) < 75) box++;
+            if (role(p) === 8 && d < 2.2) press++;
+        });
+        return { hi: Math.min(2, deep), blitz: box >= 2, press: press >= 1 };
+    }
     function assignDefense() {
-        var Dn = S.Dn, O = S.O, by = S.by, k = S.call.play, adj = S.call.adj;
-        var z = function (depth, y, deep) { return { t: "zone", dx: depth, y: y, deep: !!deep }; };
-        var m = function (who) { return { t: "man", who: O[who] }; };
+        var s = slots(), k = E.call.play, adj = E.call.adj, by = +E.c._Xg1 || CY, a = {};
+        var z = function (d, y, deep) { return { t: "zone", dx: d, y: y, deep: !!deep }; };
+        var m = function (who) { return who ? { t: "man", who: who.id } : null; };
         var rush = { t: "rush" };
-        S.DL.forEach(function (p) { p.a = { t: "rush", edge: /DE/.test(p.role) }; });
-        var slotS = O.WR3.y < by ? -1 : 1;
         switch (k) {
-            case "c2":
-                Dn.CB1.a = z(5, TOP + 42); Dn.CB2.a = z(5, BOT - 42); Dn.FS.a = z(15, CY - 88, 1); Dn.SS.a = z(15, CY + 88, 1);
-                Dn.WLB.a = z(8, by - 62); Dn.MLB.a = z(11, by); Dn.SLB.a = z(8, by + 62); break;
-            case "c4":
-                Dn.CB1.a = z(13, CY - 128, 1); Dn.FS.a = z(14, CY - 46, 1); Dn.SS.a = z(14, CY + 46, 1); Dn.CB2.a = z(13, CY + 128, 1);
-                Dn.WLB.a = z(6, by - 92); Dn.MLB.a = z(7, by); Dn.SLB.a = z(6, by + 92); break;
-            case "c1":
-                Dn.CB1.a = m("WR1"); Dn.CB2.a = m("WR2"); Dn.SS.a = m("WR3"); Dn.SLB.a = m("TE"); Dn.WLB.a = m("RB");
-                Dn.MLB.a = z(9, by); Dn.FS.a = z(17, CY, 1); break;
-            case "c0":
-                Dn.CB1.a = m("WR1"); Dn.CB2.a = m("WR2"); Dn.FS.a = m("WR3"); Dn.SS.a = m("TE"); Dn.MLB.a = m("RB");
-                Dn.WLB.a = { t: "rush", blitz: 1 }; Dn.SLB.a = { t: "rush", blitz: 1 }; break;
-            case "fz":
-                Dn.DE2.a = z(4, BOT - 50); Dn.WLB.a = { t: "rush", blitz: 1 }; Dn.SS.a = { t: "rush", blitz: 1 };
-                Dn.CB1.a = z(15, CY - 118, 1); Dn.CB2.a = z(15, CY + 118, 1); Dn.FS.a = z(16, CY, 1);
-                Dn.MLB.a = z(7, by); Dn.SLB.a = z(6, by - 90); break;
-            case "nb":
-                Dn.SS.a = { t: "rush", blitz: 1 }; Dn.CB1.a = m("WR1"); Dn.CB2.a = m("WR2");
-                Dn.SLB.a = m("WR3"); Dn.WLB.a = m("TE"); Dn.MLB.a = m("RB"); Dn.FS.a = z(17, CY, 1); break;
-            case "rs":
-                Dn.CB1.a = m("WR1"); Dn.CB2.a = m("WR2"); Dn.FS.a = m("WR3"); Dn.SS.a = m("TE");
-                Dn.WLB.a = { t: "fill" }; Dn.MLB.a = { t: "fill" }; Dn.SLB.a = { t: "fill" }; break;
-            default:   // c3
-                Dn.CB1.a = z(15, CY - 118, 1); Dn.CB2.a = z(15, CY + 118, 1); Dn.FS.a = z(16, CY, 1);
-                Dn.SS.a = z(6, by + slotS * 96); Dn.WLB.a = z(7, by - 48); Dn.MLB.a = z(8, by); Dn.SLB.a = z(7, by + 48);
-                if (slotS < 0) Dn.WLB.a = z(6, by - 96), Dn.SS.a = z(7, by + 48), Dn.SLB.a = z(7, by + 92);
+            case "c2": a.CB1 = z(5, TOP + 42); a.CB2 = z(5, BOT - 42); a.FS = z(15, CY - 88, 1); a.SS = z(15, CY + 88, 1); a.WLB = z(8, by - 62); a.MLB = z(11, by); a.SLB = z(8, by + 62); break;
+            case "c4": a.CB1 = z(13, CY - 128, 1); a.FS = z(14, CY - 46, 1); a.SS = z(14, CY + 46, 1); a.CB2 = z(13, CY + 128, 1); a.WLB = z(6, by - 92); a.MLB = z(7, by); a.SLB = z(6, by + 92); break;
+            case "c1": a.CB1 = m(s.WR1); a.CB2 = m(s.WR2); a.SS = m(s.TE); a.WLB = m(s.RB); a.MLB = z(9, by); a.SLB = z(7, by + 48); a.FS = z(17, CY, 1); break;
+            case "c0": a.CB1 = m(s.WR1); a.CB2 = m(s.WR2); a.SS = m(s.TE); a.MLB = m(s.RB); a.WLB = rush; a.SLB = rush; a.FS = z(8, by); break;
+            case "fz": a.DE2 = z(4, BOT - 50); a.WLB = rush; a.SS = rush; a.CB1 = z(15, CY - 118, 1); a.CB2 = z(15, CY + 118, 1); a.FS = z(16, CY, 1); a.MLB = z(7, by); a.SLB = z(6, by - 90); break;
+            case "nb": a.SS = rush; a.CB1 = m(s.WR1); a.CB2 = m(s.WR2); a.SLB = m(s.TE); a.WLB = m(s.RB); a.MLB = z(8, by); a.FS = z(17, CY, 1); break;
+            case "rs": a.CB1 = m(s.WR1); a.CB2 = m(s.WR2); a.SS = m(s.TE); a.FS = z(10, by); a.WLB = { t: "fill" }; a.MLB = { t: "fill" }; a.SLB = { t: "fill" }; break;
+            default: a.CB1 = z(15, CY - 118, 1); a.CB2 = z(15, CY + 118, 1); a.FS = z(16, CY, 1); a.SS = z(6, by + 96); a.WLB = z(7, by - 48); a.MLB = z(8, by); a.SLB = z(7, by + 48);
         }
-        if (adj.spy) {
-            var spy = Dn.MLB.a && Dn.MLB.a.t === "rush" ? Dn.WLB : Dn.MLB;
-            spy.a = { t: "spy" };
-        }
-        S.DL.forEach(function (p) { if (p.a.t === "rush") { p.a.contain = adj.rush === "contain" && /DE/.test(p.role); p.a.crash = adj.rush === "crash"; } });
-        // play action: the run defenders take a false step
-        if (S.off.P.pa) S.all.forEach(function (p) { if (p.side === "D" && /LB|SS/.test(p.role)) p.bite = 0.45 * (1 - p.skl / 13); });
-        S.all.forEach(function (p) { if (p.side === "D" && p.a && p.a.t === "zone") p.a.ty = p.a.y; });
+        if (adj.spy) a[a.MLB && a.MLB.t === "rush" ? "WLB" : "MLB"] = { t: "spy" };
+        if (adj.rush === "contain") { if (!a.DE1) a.DE1 = { t: "contain", side: -1 }; if (!a.DE2) a.DE2 = { t: "contain", side: 1 }; }
+        if (adj.rush === "crash") ["DE1", "DT1", "DT2", "DE2"].forEach(function (r) { if (!a[r]) a[r] = { t: "rush" }; });
+        E.assign = {};
+        for (var r in a) if (a[r] && s[r]) E.assign[s[r].id] = a[r];
     }
 
     /* ======================================================================
-       Simulation
+       The snap and the CPU quarterback
        ====================================================================== */
-    function carrier() { return S.ball.st === "held" ? S.ball.h : null; }
-    function opp(p) { return p.side === "O" ? "D" : "O"; }
-    function free(p) { return p.down <= 0 && p.stum <= 0 && !p.eng; }
-    function goalX(side) { return side === "O" ? spotX(50) : spotX(-50); }   // where a carrier of that side scores
-
-    function want(p, tx, ty, sp) {                     // run toward a point at a fraction of top speed
-        var dx = tx - p.x, dy = ty - p.y, l = hyp(dx, dy);
-        if (l < 2) { p.dvx = p.dvy = 0; return l; }
-        var v = p.vmax * (sp === undefined ? 1 : sp);
-        if (l < 10) v *= l / 10;
-        p.dvx = dx / l * v; p.dvy = dy / l * v;
-        return l;
+    function chooseOffense() {
+        var c = E.c, dn = +c._Oo, tg = +c._ky, q = +c._rV || 1, secs = (+c._yt1 || 0) * 60 + (+c._zt1 || 0);
+        var diff = (+c._fE1[E.offI] || 0) - (+c._fE1[E.defI] || 0);
+        var T = E.tend, blitzy = T.calls >= 4 && T.blitz / T.calls > 0.4;
+        var hurry = (q === 2 || q >= 4) && secs < 100 && (diff <= 0 || q === 2), milk = q >= 4 && diff > 0 && secs < 260;
+        var pRun = 0.45;
+        if (tg >= 8) pRun = 0.24;
+        if (tg <= 2) pRun = 0.6;
+        if (dn === 3 && tg >= 4) pRun = 0.1;
+        if (dn === 4) pRun = tg <= 1 ? 0.55 : 0.12;
+        if (hurry) pRun = 0.06;
+        if (milk) pRun = 0.75;
+        var run = chance(pRun);
+        var intent = tg >= 10 ? pickW([["deep", 0.5], ["mid", 0.35], ["quick", 0.15]]) : (tg <= 4 ? pickW([["quick", 0.55], ["mid", 0.35], ["deep", 0.1]]) : pickW([["mid", 0.5], ["quick", 0.3], ["deep", 0.2]]));
+        if (blitzy && chance(0.4)) intent = "quick";
+        return { run: run, intent: intent, hurry: hurry };
     }
-    function pursue(p, t, sp) {                        // head for where the target will be
-        var tt = dist(p, t) / Math.max(60, p.vmax);
-        tt = Math.min(tt, 0.8);
-        return want(p, t.x + t.vx * tt, t.y + t.vy * tt, sp);
-    }
-
-    function step(dt) {
-        S.t += dt;
-        if (S.msgT > 0) S.msgT -= dt;
-        switch (S.phase) {
-            case "presnap0": if (S.t > 0.5) { S.phase = "call"; S.t = 0; uiCall(); } break;
-            case "call": if (D.auto) { S.call.play = D.forceCall || DPLAYS[(Math.random() * 8) | 0].k; S.call.dis = D.forceDis || DISG[(Math.random() * 4) | 0][0]; callDone(); } break;
-            case "presnap":
-                if (D.auto && !S.user) { var ds = ["MLB", "WLB", "SLB", "FS", "SS", "CB1", "DE1"]; selectUser(S.Dn[ds[(Math.random() * ds.length) | 0]]); }
-                if (S.user && S.pickT >= 0 && S.t - S.pickT > 0.75) snap();
-                else if (S.t > 12 && !S.user) { selectUser(S.Dn.MLB); S.pickT = S.t; }
-                break;
-            case "live": live(dt); break;
-            case "dead":
-                if (S.t > 1.7) afterPlay();
-                break;
-        }
-        if (!S) return;                                          // the drive just ended
-        moveAll(dt);
-        camFollow(false);
-    }
-
-    function live(dt) {
-        S.clockAcc += dt;
-        while (S.clockAcc >= 0.7) { S.clockAcc -= 0.7; tick(1); }
-        var b = S.ball, O = S.O, P = S.off.P;
-        // ---- ball
-        if (b.st === "held") { b.x = b.h.x; b.y = b.h.y; }
-        else if (b.st === "air") {
-            b.t += dt;
-            var f = clamp(b.t / b.T, 0, 1);
-            b.x = b.sx + (b.tx - b.sx) * f; b.y = b.sy + (b.ty - b.sy) * f; b.z = 4 * b.peak * f * (1 - f) + 10 * (1 - f);
-            if (f >= 1) arrive();
-        } else if (b.st === "loose") {
-            b.t += dt; b.x += b.vx * dt; b.y += b.vy * dt; b.vx *= 0.96; b.vy *= 0.96; b.z = Math.max(0, 14 * Math.sin(Math.min(Math.PI, b.t * 6)) * (1 - b.t));
-            looseBall();
-        }
-        if (S.phase !== "live") return;
-        var car = carrier();
-        // ---- offense
-        qbThink(dt);
-        S.all.forEach(function (p) {
-            if (p === S.user && !D.auto) return;
-            if (p.down > 0 || p.stum > 0) { p.dvx = p.dvy = 0; return; }
-            if (p === car && p !== O.QB) { runner(p, dt); return; }
-            if (p === car && p === O.QB && S.qb.mode === "run") { runner(p, dt); return; }
-            if (p === O.QB && p === car) return;                // the QB with the ball is run by qbThink
-            if (p.side === "O") offJob(p, dt, car); else defJob(p, dt, car);
-        });
-        userControl(dt);
-        blocks(dt);
-        tackles(dt);
-        checkDead();
+    function doSnap() {
+        var c = E.c, B = ball(), s = slots();
+        if (!B || !s.QB) return;
+        E.read = readLook();
+        var real = DMAP[E.call.play].look;
+        E.fooled = E.call.dis !== "none" && (E.read.blitz !== !!real.blitz || E.read.hi !== real.hi);
+        E.off = chooseOffense();
+        var qs = s.QB.rbE ? s.QB.rbE[3] : 5;
+        E.audible = "";
+        if (E.read.blitz && !E.off.run && E.off.intent !== "quick" && chance(0.3 + qs * 0.05)) { E.off.intent = "quick"; E.audible = "HOT ROUTE"; }
+        else if (E.read.blitz && E.off.run && chance(0.15 + qs * 0.03)) { E.off.run = false; E.off.intent = "quick"; E.audible = "AUDIBLE"; }
+        else if (!E.read.blitz && E.read.hi === 2 && !E.off.run && +c._ky <= 3 && chance(0.25)) { E.off.run = true; E.audible = "AUDIBLE: RUN"; }
+        var T = E.tend, dp = DMAP[E.call.play];
+        T.calls++; if (dp.t === "BLITZ") T.blitz++; if (dp.t === "MAN" || E.call.play === "c0" || E.call.play === "nb") T.man++;
+        E.lastCall = JSON.parse(JSON.stringify(E.call));
+        assignDefense();
+        // the "touch": on the back for a handoff, anywhere else to start the pass
+        var target = E.off.run && s.RB ? s.RB : B;
+        A.wx = target.x; A.wy = target.y; A.sx = 240; A.sy = 135; A.down = true; A.press = 2;
+        E.phase = "live"; E.snapT = now();
+        E.qb = { mode: E.off.run ? "handoff" : "drop", lastEval: 0, dropT: E.off.intent === "quick" ? 0.4 : (E.off.intent === "deep" ? 0.95 : 0.7), skl: qs,
+                 recog: 0.25 + (10 - qs) * 0.07 };
+        if (E.audible) uiBanner(E.audible, "", 1);
+        E.snaps = (E.snaps || 0) + 1;
+        if (E.snaps <= 3) {
+            var touch = W.matchMedia && W.matchMedia("(pointer: coarse)").matches;
+            uiHint(touch ? "HOLD AND DRAG TO RUN · TAP A TEAMMATE TO SWITCH" : "<em>WASD</em> MOVE · <em>E</em> OR <em>SPACE</em> SWITCH TO THE MAN NEAREST THE BALL");
+            clearTimeout(E.hintT); E.hintT = setTimeout(function () { uiHint(""); }, 3200);
+        } else uiHint("");
+        say("snap: " + (E.off.run ? "run" : "pass " + E.off.intent) + " vs " + E.call.play + "/" + E.call.dis + (E.fooled ? " (fooled)" : ""));
     }
 
-    /* ---- the quarterback ---- */
-    function qbThink(dt) {
-        var q = S.qb, QB = S.O.QB, P = S.off.P, b = S.ball;
-        if (b.h !== QB || b.st !== "held") return;
-        if (QB.down > 0) return;
-        var t = S.t, d = S.d;
-        // runs: hand it off (or keep it on a sneak)
-        if (P.type === "run") {
-            if (P.qb) { q.mode = "run"; S.runSeen = true; return; }
-            var rb = S.O.RB;
-            if (t >= q.handT && dist(QB, rb) < 24) { b.h = rb; q.mode = "handed"; S.runSeen = true; rb.a = { t: "carry", gapT: 0.4 }; return; }
-            want(QB, rb.x, rb.y, 0.45); return;
-        }
-        // play action fake
-        if (P.pa && !q.faked) { if (t < 0.45) { want(QB, QB.x - d * 4, QB.y + S.strong * 8, 0.35); return; } q.faked = true; }
-        // drop back
-        if (q.mode === "drop") {
-            var dropTo = fx(-(P.drop === 3 ? 3 : (P.drop === 5 ? 6 : 8.5)) - (S.form === "single" || S.form === "heavy" ? 0 : 1));
-            want(QB, dropTo, S.by, 0.55);
-            if (t >= q.dropT) { q.mode = "read"; q.readT = t; }
-            return;
-        }
-        var pres = pressure();
-        if (q.mode === "read") {
-            // hold the pocket, slide away from the rush
-            var rusher = pres.who;
-            if (rusher && pres.d < 55) want(QB, QB.x - d * 4, QB.y + (QB.y > rusher.y ? 16 : -16), 0.4); else { QB.dvx = QB.dvy = 0; }
-            var tr = t - q.readT;
-            // screens: get it out quick
-            if (P.screen && tr > 0.35) { throwTo(S.O.RB, 0); return; }
-            // fooled by the disguise: he trusts his pre-snap read on the first look
-            if (S.fooled && q.readI === 0 && tr > 0.12 && tr < q.recog && chance(dt * 4 * (0.75 - QB.skl * 0.045))) {
-                if (validRecv(S.O[q.prog[0]])) { throwTo(S.O[q.prog[0]], 0); return; }
-            }
-            var thr = 24 - pres.p * 14 - Math.min(18, tr * 7);
-            var cand = S.O[q.prog[q.readI]];
-            if (cand) {
-                var o = openness(cand);
-                if (o > thr && validRecv(cand)) { throwTo(cand, o); return; }
-                if (tr > (q.readI + 1) * (0.44 - QB.skl * 0.015)) q.readI++;
-            } else {
-                // out of reads: best option, scramble, or throw it away
-                var best = null, bo = -999;
-                q.prog.forEach(function (r) { var p = S.O[r]; if (!validRecv(p)) return; var oo = openness(p); if (oo > bo) { bo = oo; best = p; } });
-                if (best && bo > 18 - tr * 4) { throwTo(best, bo); return; }
-                if (pres.p > 0.55 || tr > 2.4) {
-                    if (QB.spd >= 6 || chance(dt * 1.5)) { q.mode = "scramble"; q.scrT = t; return; }
-                    if (tr > 2.2) { throwAway(); return; }
-                }
-            }
-            if (pres.p > 0.8 && tr > 0.3) {
-                if (QB.spd >= 6 && chance(dt * (1.5 + QB.spd * 0.3))) { q.mode = "scramble"; q.scrT = t; return; }
-                var bb = null, bo3 = -999;
-                q.prog.forEach(function (r) { var p = S.O[r]; if (!validRecv(p)) return; var oo = openness(p); if (oo > bo3) { bo3 = oo; bb = p; } });
-                if (bb && bo3 > -12 && chance(dt * (2 + QB.skl * 0.3))) { throwTo(bb, bo3); return; }
-                if (chance(dt * (0.8 + QB.skl * 0.15)) && (QB.skl >= 6 || chance(0.5))) { throwAway(); return; }
-            }
-            return;
-        }
-        if (q.mode === "scramble") {
-            // run to open grass; look downfield while he's still behind the line
-            var dir = openLane(QB, true);
-            QB.dvx = dir.x * QB.vmax; QB.dvy = dir.y * QB.vmax;
-            if (depthOf(QB) > 0.3) { q.mode = "run"; S.past = true; return; }
-            if (t - q.scrT > 0.35) {
-                var best2 = null, bo2 = -999;
-                q.prog.forEach(function (r) { var p = S.O[r]; if (!validRecv(p)) return; var oo = openness(p); if (oo > bo2) { bo2 = oo; best2 = p; } });
-                if (best2 && bo2 > 30) { throwTo(best2, bo2, true); return; }
-                if (t - q.scrT > 1.6 && (QB.y < TOP + 40 || QB.y > BOT - 40)) { throwAway(); return; }
-            }
-        }
+    /* how far a pass goes with this much power (the engine's own flight: x0.986 speed, -0.08 lift a step) */
+    function flight(mt, au) {
+        var ot = mt * 0.35, d = 0, n = 0; au = Math.max(+au || 1, 1.01);
+        while (au > 1 && n < 400) { mt *= 0.986; ot -= 0.08; d += mt; au += ot; n++; }
+        return { d: d, n: n };
     }
-    function validRecv(p) { return p && p.a && (ROUTES[p.a.t] || p.a.t === "screen") && p.down <= 0; }
-    function pressure() {
-        var QB = S.O.QB, best = 999, who = null;
-        S.all.forEach(function (p) { if (p.side !== "D" || p.down > 0 || p.eng) return; var dd = dist(p, QB); if (dd < best) { best = dd; who = p; } });
-        return { d: best, who: who, p: clamp((80 - best) / 55, 0, 1) };
+    function powerFor(D, nt, au) {
+        var lo = 20, hi = 100;
+        for (var i = 0; i < 16; i++) { var mid = (lo + hi) / 2; if (flight(mid * nt, au).d < D) lo = mid; else hi = mid; }
+        return (lo + hi) / 2;
     }
-    /* how open a receiver will be when the ball gets there (units; > 0 means open) */
-    function openness(r) {
-        var QB = S.O.QB;
-        var vb = 400 + QB.skl * 10, tt = 0.15;
-        var rx = r.x, ry = r.y;
-        for (var i = 0; i < 2; i++) { var dd = hyp(rx - QB.x, ry - QB.y); tt = dd / vb + 0.12; rx = r.x + r.vx * tt; ry = r.y + r.vy * tt; }
-        rx = clamp(rx, Math.min(spotX(-55), spotX(55)), Math.max(spotX(-55), spotX(55))); ry = clamp(ry, TOP + 4, BOT - 4);
+    function velOf(p) { return E.vel[p.id] || { x: 0, y: 0 }; }
+    function eligible(p) { var r = role(p); return (r === 2 || r === 3 || r === 4) && +p._wu1 !== 4 && p.y > TOP - 10 && p.y < BOT + 10; }
+    /* where to throw to reach this receiver, and how open he'll be when it gets there (units; > 0 = open) */
+    function passTo(r) {
+        var B = ball(), Q = qb(), nt = Q && Q._nt1 || 0.1, v = velOf(r);
+        var tx = r.x, ty = r.y, T = 0.6, Us = 60;
+        for (var i = 0; i < 3; i++) {
+            var D = hyp(tx - B.x, ty - B.y);
+            Us = powerFor(D, nt, B._au1);
+            T = flight(Us * nt, B._au1).n / 60;
+            tx = r.x + v.x * T; ty = r.y + v.y * T;
+        }
+        var maxD = flight(100 * nt, B._au1).d;
+        var D2 = hyp(tx - B.x, ty - B.y);
         var o = 999, lane = 0;
-        S.all.forEach(function (p) {
-            if (p.side !== "D" || p.down > 0 || p.eng) return;
-            var sep = hyp(p.x - rx, p.y - ry) - p.vmax * Math.max(0, tt - 0.3) * 0.85 - 8;
+        df().forEach(function (p) {
+            if (+p._wu1 === 4) return;
+            var sep = hyp(p.x - tx, p.y - ty) - 170 * Math.max(0, T - 0.3) * 0.85 - 8;
             if (sep < o) o = sep;
-            // defenders sitting in the throwing lane
-            var sx = rx - QB.x, sy = ry - QB.y, L2 = sx * sx + sy * sy;
+            var sx = tx - B.x, sy = ty - B.y, L2 = sx * sx + sy * sy;
             if (L2 > 1) {
-                var f = ((p.x - QB.x) * sx + (p.y - QB.y) * sy) / L2;
-                if (f > 0.3 && f < 0.95) {
-                    var px = QB.x + sx * f, py = QB.y + sy * f, ld = hyp(p.x - px, p.y - py);
-                    if (ld < 16 + f * 12) lane = Math.max(lane, 28 - ld);
+                var f = ((p.x - B.x) * sx + (p.y - B.y) * sy) / L2;
+                if (f > 0.3 && f < 0.95) { var ld = hyp(p.x - (B.x + sx * f), p.y - (B.y + sy * f)); if (ld < 16 + f * 12) lane = Math.max(lane, 28 - ld); }
+            }
+        });
+        if (ty < TOP + 4 || ty > BOT - 4) o -= 30;
+        if (D2 > maxD) o -= 200;
+        return { x: tx, y: ty, open: o - lane, deep: (tx - los()) * dir() / YD, T: T };
+    }
+    function pressure() {
+        var Q = qb(), best = 999;
+        if (!Q) return { d: 999, p: 0 };
+        df().forEach(function (p) { if (+p._vv1 > 0 || +p._wu1 === 4) return; var d = hyp(p.x - Q.x, p.y - Q.y); if (d < best) best = d; });
+        return { d: best, p: clamp((75 - best) / 50, 0, 1) };
+    }
+    function aimAt(x, y) {                                         // pull the "finger" back the opposite way, then let go
+        var B = ball(), Q = qb(), nt = Q && Q._nt1 || 0.1;
+        var dx = x - B.x, dy = y - B.y, D = hyp(dx, dy) || 1;
+        var Us = clamp(powerFor(D, nt, B._au1), 21, 100);
+        A.sx = 240 - dx / D * Us; A.sy = 135 - dy / D * Us; A.down = true;
+        E.qb.mode = "release"; E.qb.relT = now();
+    }
+    function qbAI() {
+        var B = ball(), Q = qb(), q = E.qb;
+        if (!B || !Q || !q) return;
+        var t = (now() - E.snapT) / 1000, st = +B._qA;
+        if (q.mode === "handoff") { if (t > 0.08) A.down = false; return; }
+        if (q.mode === "release") { if (now() - q.relT > 45) { A.down = false; q.mode = "thrown"; say("throw"); } return; }
+        if (q.mode === "thrown" || q.mode === "run") return;
+        if (+B._J71 !== Q.id || st === 0) return;
+        A.down = true;
+        if (t < q.dropT) { A.sx = 240; A.sy = 135; return; }
+        if (now() - q.lastEval < 90) return;
+        q.lastEval = now();
+        var pr = pressure(), tr = t - q.dropT;
+        var R = of().filter(eligible).map(function (r) { var o = passTo(r); o.r = r; return o; });
+        if (!R.length) return;
+        // read the receivers in the order this play wants them
+        var want = E.off.intent === "deep" ? 14 : (E.off.intent === "quick" ? 4 : 9);
+        R.sort(function (a, b) { return Math.abs(a.deep - want) - Math.abs(b.deep - want); });
+        // a disguise can fool him on his first look
+        if (E.fooled && tr < q.recog && chance(0.35 - q.skl * 0.025)) { var f = R[0]; aimAt(f.x, f.y); say("fooled throw"); return; }
+        var thr = 24 - pr.p * 14 - Math.min(18, tr * 7);
+        var readN = Math.min(R.length, 1 + Math.floor(tr / (0.42 - q.skl * 0.015)));
+        for (var i = 0; i < readN; i++) if (R[i].open > thr) { aimAt(R[i].x, R[i].y); say("throw open " + Math.round(R[i].open)); return; }
+        // pressure: scramble, force it, or throw it away
+        if (pr.p > 0.75 && tr > 0.25) {
+            var spd = Q.rbE ? Q.rbE[4] : 5;
+            if (spd >= 6 && chance(0.35 + spd * 0.04)) { A.down = false; q.mode = "run"; try { _it1(B, B, true); } catch (x) { } say("scramble"); return; }
+            var best = R.slice().sort(function (a, b) { return b.open - a.open; })[0];
+            if (best.open > -14 && chance(0.4 + q.skl * 0.04)) { aimAt(best.x, best.y); say("forced"); return; }
+            if (chance(0.3 + q.skl * 0.05)) { aimAt(Q.x + dir() * 220, Q.y < CY ? TOP - 70 : BOT + 70); say("away"); return; }
+        }
+        if (tr > 2.6) { var b2 = R.slice().sort(function (a, b) { return b.open - a.open; })[0]; if (b2.open > -8) { aimAt(b2.x, b2.y); say("late"); return; } if (tr > 3.2) { aimAt(Q.x + dir() * 220, Q.y < CY ? TOP - 70 : BOT + 70); say("away late"); } }
+    }
+    /* the CPU ball carrier: cut away from tacklers with the same W/S the engine gives you */
+    function runnerAI() {
+        var B = ball(); if (!B) return;
+        var car = byId(+B._J71);
+        A.keys = {};
+        if (!car || !car._K71 || (role(car) === 1 && E.qb && E.qb.mode !== "run")) return;
+        var d = dir(), th = null, td = 60;
+        df().forEach(function (p) {
+            if (+p._vv1 > 0 || +p._wu1 === 4) return;
+            var ahead = (p.x - car.x) * d; if (ahead < -6) return;
+            var dd = hyp(p.x - car.x, p.y - car.y); if (dd < td) { td = dd; th = p; }
+        });
+        var t = now();
+        if (t < (E.cutUntil || 0)) { A.keys[E.cutKey] = true; return; }
+        var skl = car.rbE ? car.rbE[3] : 5;
+        if (th && td < 46 && t > (E.cutCd || 0)) {
+            E.cutCd = t + 700;
+            if (chance(0.35 + skl * 0.04)) { E.cutKey = th.y > car.y ? 87 : 83; E.cutUntil = t + 200; A.keys[E.cutKey] = true; return; }
+        }
+        if (car.y < TOP + 22) A.keys[83] = true; else if (car.y > BOT - 22) A.keys[87] = true;
+    }
+
+    /* ======================================================================
+       Every frame of a live play, and every player's move
+       ====================================================================== */
+    var lastF = 0;
+    function frame() {
+        var t = now(), dt = lastF ? Math.min(0.05, (t - lastF) / 1000) : 1 / 60;
+        lastF = t;
+        of().concat(df()).forEach(function (p) {                     // speeds, for leading receivers
+            var pv = E.prev[p.id];
+            if (pv && dt > 0) { var v = E.vel[p.id] || { x: 0, y: 0 }; v.x = v.x * 0.6 + (p.x - pv.x) / dt * 0.4; v.y = v.y * 0.6 + (p.y - pv.y) / dt * 0.4; E.vel[p.id] = v; }
+            E.prev[p.id] = { x: p.x, y: p.y };
+        });
+        if (A.press > 0) A.press--;
+        switch (E.phase) {
+            case "call": if (E.auto) { E.call.play = DPLAYS[(Math.random() * 8) | 0].k; E.call.dis = DISG[(Math.random() * 4) | 0][0]; callDone(); } break;
+            case "pick":
+                if (E.auto && E.userId < 0) pickUser(slots().MLB);
+                if (E.userId > 0 && now() - E.pickT > 700) doSnap();
+                else if (E.userId < 0 && now() - E.t0 > 12000) pickUser(slots().MLB);
+                break;
+            case "live":
+                if (E.forceInt) {                                    // test switch: a defender sits on the landing spot
+                    var Bf = ball();
+                    if (Bf && +Bf._qA === 3) { try { var m = _Jm(E.c, E.c, 106), D = df().sort(function (a, b) { return hyp(a.x - m._j81, a.y - m._k81) - hyp(b.x - m._j81, b.y - m._k81); })[0]; if (D) { D.x = m._j81; D.y = m._k81; E.debug.forced = (E.debug.forced || 0) + 1; } } catch (x) { } }
                 }
-            }
-        });
-        if (ry < TOP + 6 || ry > BOT - 6) o -= 30;
-        return o - lane;
-    }
-    function throwTo(r, o, onRun) {
-        var QB = S.O.QB, b = S.ball, pres = pressure();
-        var vb = 400 + QB.skl * 10, rx = r.x, ry = r.y, tt = 0.2;
-        for (var i = 0; i < 3; i++) { tt = hyp(rx - QB.x, ry - QB.y) / vb + 0.05; rx = r.x + r.vx * tt; ry = r.y + r.vy * tt; }
-        var dd = hyp(rx - QB.x, ry - QB.y);
-        var err = (12 - QB.skl) * 2.6 + pres.p * 14 + (onRun ? 10 : 0) + dd / 30;
-        var a = Math.random() * 6.283, m = err * Math.sqrt(Math.random());
-        rx += Math.cos(a) * m; ry += Math.sin(a) * m * 0.7;
-        b.st = "air"; b.h = null; b.sx = QB.x; b.sy = QB.y; b.tx = rx; b.ty = clamp(ry, TOP - 30, BOT + 30); b.t = 0;
-        b.T = Math.max(0.25, dd / vb); b.peak = Math.min(70, 12 + dd * 0.16); b.tgt = r;
-        S.thrown = true; S.qb.mode = "thrown";
-        QB.anim = "throw"; QB.at = 0;
-        r.a = { t: "catch", x: b.tx, y: b.ty };
-        say("throw to " + r.role + " open " + Math.round(o));
-    }
-    function throwAway() {
-        var QB = S.O.QB, b = S.ball;
-        b.st = "air"; b.h = null; b.sx = QB.x; b.sy = QB.y; b.tx = QB.x + S.d * 260; b.ty = QB.y < CY ? TOP - 60 : BOT + 60; b.t = 0;
-        b.T = 0.8; b.peak = 50; b.tgt = null; S.thrown = true; S.qb.mode = "thrown"; QB.anim = "throw"; QB.at = 0; S.away = true;
-    }
-
-    /* ---- ball arrives ---- */
-    function arrive() {
-        var b = S.ball, L = { x: b.tx, y: b.ty };
-        if (L.y < TOP - 4 || L.y > BOT + 4 || S.away) return incomplete(S.away ? "THROWN AWAY" : "INCOMPLETE");
-        var u = S.user, best = null, bd = 99, rec = null, rd = 99;
-        S.all.forEach(function (p) {
-            if (p.down > 0 || p.eng) return;
-            var dd = hyp(p.x - L.x, p.y - L.y);
-            if (p.side === "D" && p !== u && dd < bd) { bd = dd; best = p; }
-            if (p.side === "O" && p !== S.O.QB && !/LT|LG|^C$|RG|RT/.test(p.role) && dd < rd) { rd = dd; rec = p; }
-        });
-        // you get the first shot at it
-        if (u && u.down <= 0 && !u.eng) {
-            var ud = hyp(u.x - L.x, u.y - L.y);
-            var reach = u.dive > 0 ? 26 : 20;
-            if (ud < reach) {
-                var pInt = clamp(0.3 + u.skl * 0.045 - ud * 0.011 + (u.dive > 0 ? 0.1 : 0) - (rec && rd < ud ? 0.15 : 0), 0.12, 0.85);
-                if (chance(pInt)) return intercept(u);
-                if (chance(0.75)) return incomplete("BROKEN UP!", u);
-            }
+                if (E.c._Mo == E.c._No) { A.down = false; A.keys = {}; break; }     // turnover: the ball is yours
+                qbAI(); runnerAI();
+                break;
         }
-        var contest = 0;
-        S.all.forEach(function (p) { if (p.side === "D" && p !== u && p.down <= 0 && !p.eng && hyp(p.x - L.x, p.y - L.y) < 18) contest++; });
-        if (best && bd < 15) {
-            var pi = clamp(0.05 + best.skl * 0.015 + (rec && bd < rd ? 0.15 : 0) + (S.fooled ? 0.06 : 0), 0, 0.4);
-            if (chance(pi)) return intercept(best);
-        }
-        if (rec && rd < 17) {
-            var pc = clamp(0.88 - contest * 0.3 + (rec.skl - 5) * 0.03 - (rd / 17) * 0.3, 0.1, 0.94);
-            if (chance(pc)) {
-                b.st = "held"; b.h = rec; S.caught = true; rec.a = { t: "carry" }; rec.anim = "catch"; rec.at = 0;
-                if (rec.y < TOP || rec.y > BOT) return incomplete("OUT OF BOUNDS");
-                S.past = depthOf(rec) > 0;
-                return;
-            }
-            return incomplete(contest ? "BROKEN UP" : "DROPPED", contest ? best : null);
-        }
-        incomplete("INCOMPLETE");
     }
-    function incomplete(txt, who) {
-        var b = S.ball; b.st = "dead"; b.z = 0;
-        dead({ kind: "inc", txt: txt, who: who });
-    }
-    function intercept(p) {
-        var b = S.ball; b.st = "held"; b.h = p; S.turn = true; p.a = { t: "carry" };
-        p.anim = "catch"; p.at = 0;
-        if (p !== S.user) selectUser(p);                 // you run it back
-        uiBanner("INTERCEPTED!", p.name.toUpperCase(), 1.4);
-        S.all.forEach(function (q) { q.eng = null; });
-        say("INT by " + p.role);
-    }
-    function looseBall() {
-        var b = S.ball;
-        if (b.t < 0.35) return;
-        var best = null, bd = 99;
-        S.all.forEach(function (p) { if (p.down > 0) return; var dd = hyp(p.x - b.x, p.y - b.y); if (dd < bd) { bd = dd; best = p; } });
-        if (best && bd < 12) {
-            b.st = "held"; b.h = best; best.a = { t: "carry" };
-            if (best.side === "D") { S.turn = true; selectUser(best); uiBanner("FUMBLE RECOVERED!", best.name.toUpperCase(), 1.4); }
-            else uiBanner("FUMBLE...", S.offName.toUpperCase() + " RECOVERS", 1.2);
-        }
-        if (b.t > 3) { b.st = "held"; b.h = best || S.O.QB; }
-    }
-
-    /* ---- offense players without the ball ---- */
-    function offJob(p, dt, car) {
-        var a = p.a || {}, d = S.d;
-        if (p.slow > 0) { p.slow -= dt; want(p, p.x + d * 10, p.y, 0.15); return; }
-        if (S.turn) {                                            // they try to tackle the returner
-            if (car) pursue(p, car, 0.97); return;
-        }
-        if (car && car.side === "O" && (S.caught || S.past || S.runSeen) && p !== car) {   // block for the runner
-            var tgt = nearestFoe(p, car, 90);
-            if (tgt) { want(p, tgt.x - (tgt.x - car.x) * 0.15, tgt.y, 0.95); if (dist(p, tgt) < 13 && !tgt.eng && !p.eng && chance(dt * 1.5)) engage(p, tgt, 1); }
-            else want(p, car.x + d * 40, car.y + (p.y > car.y ? 25 : -25), 0.7);
-            return;
-        }
-        if (a.t === "pass" || a.t === "block") { passPro(p, dt); return; }
-        if (a.t === "screenblock") { if (S.t < 0.7) passPro(p, dt); else want(p, fx(2), S.O.RB.y + (p.y - S.by) * 0.5, 0.6); return; }
-        if (a.t === "runblock") { runBlock(p, dt); return; }
-        if (a.t === "stalk") { var cb = nearestFoe(p, p, 120); if (cb) { want(p, cb.x - d * 8, cb.y, 0.8); if (dist(p, cb) < 13 && !cb.eng && !p.eng && cb !== S.user && chance(dt * 2)) engage(p, cb, 1.2); } return; }
-        if (a.t === "mesh") { want(p, S.O.QB.x - d * 3, S.O.QB.y + (p.y < S.O.QB.y ? -6 : 6), 1); return; }
-        if (a.t === "lead") { want(p, fx(1), S.runGapY, 0.9); return; }
-        if (a.t === "fake") { if (S.t < 0.7) want(p, fx(0), S.by + S.strong * 20, 0.8); else passPro(p, dt); return; }
-        if (a.t === "catch") { want(p, a.x, a.y, 1); return; }
-        if (p.route) {
-            var w = p.route[p.ri];
-            if (!w) { p.dvx = p.dvy = 0; return; }
-            var l = want(p, w.x, w.y, 1);
-            if (l < 10) { if (p.ri < p.route.length - 1) p.ri++; else if (p.sit) { p.dvx = p.dvy = 0; p.route = null; } }
-            return;
-        }
-        p.dvx = p.dvy = 0;
-    }
-    function nearestFoe(p, near, maxd) {
-        var best = null, bd = maxd || 999;
-        S.all.forEach(function (q) { if (q.side === p.side || q.down > 0 || q.eng) return; var dd = dist(q, near); if (dd < bd) { bd = dd; best = q; } });
-        return best;
-    }
-    function passPro(p, dt) {
-        var QB = S.O.QB, d = S.d;
-        if (p.eng) return;
-        // pick up the most dangerous unblocked rusher on my side
-        var best = null, bd = 999;
-        S.all.forEach(function (q) {
-            if (q.side !== "D" || q.eng || q.down > 0 || !q.a || q.a.t !== "rush") return;
-            var taken = false;
-            S.all.forEach(function (o) { if (o !== p && o.side === "O" && o.pick === q) taken = true; });
-            if (taken) return;
-            var dd = Math.abs(q.y - p.y) + Math.abs(q.x - p.x) * 0.5;
-            if (dd < bd) { bd = dd; best = q; }
-        });
-        p.pick = best;
-        if (best) {
-            var tx = best.x + (QB.x - best.x) * 0.12, ty = best.y + (QB.y - best.y) * 0.12;
-            want(p, tx, ty, 0.95);
-            if (dist(p, best) < 17 && chance(dt * (best === S.user ? 8 : 16))) engage(p, best, 1);
-        } else want(p, fx(-2.5), p.y, 0.4);
-    }
-    function runBlock(p, dt) {
-        if (p.eng) return;
-        var best = null, bd = 70;
-        S.all.forEach(function (q) { if (q.side !== "D" || q.eng || q.down > 0) return; var ahead = (q.x - p.x) * S.d; if (ahead < -8) return; var dd = dist(p, q); if (dd < bd) { bd = dd; best = q; } });
-        if (best) { want(p, best.x, best.y, 0.95); if (dist(p, best) < 16 && chance(dt * 14)) engage(p, best, 1); }
-        else want(p, p.x + S.d * 40, p.y, 0.7);
-    }
-
-    /* ---- blocks ---- */
-    function engage(o, dd, mult) {
-        if (dd.shedCd > 0) return;
-        o.eng = dd; dd.eng = o; o.engT = 0; dd.engT = 0; o.engM = mult || 1;
-    }
-    function blocks(dt) {
-        S.all.forEach(function (p) {
-            if (p.shedCd > 0) p.shedCd -= dt;
-            if (p.side !== "O" || !p.eng) return;
-            var d = p.eng; p.engT += dt;
-            if (d.eng !== p || d.down > 0 || p.down > 0) { p.eng = null; if (d.eng === p) d.eng = null; return; }
-            // they lean on each other: the rusher moves slowly toward where he wants to go
-            var run = S.off.P.type === "run" || S.past || S.caught;
-            var base = /WR|RB/.test(p.role) ? 1.1 : (/TE/.test(p.role) ? 0.5 : (run ? 0.5 : 0.12));
-            var shed = clamp(base + (d.str - p.str) * 0.05 + (d === S.user ? 0.14 + (S.swim || 0) : 0) + (S.call.adj.rush === "crash" ? 0.05 : 0), 0.03, 2) * (p.engM || 1);
-            if (p.engT > 0.25 && chance(dt * shed)) {
-                p.eng = null; d.eng = null; d.shedCd = 0.6; d.stum = 0; p.stum = 0.25;
-                return;
-            }
-            var mx = (p.x + d.x) / 2, my = (p.y + d.y) / 2;
-            var push = run ? S.d * 26 : -S.d * 12;                   // run blocks drive them back
-            if (d.str > p.str + 2) push = -S.d * 16;
-            d.x += (mx + S.d * 7 - d.x) * 0.2 + push * dt * 0.5; d.y += (my - d.y) * 0.1;
-            p.x += (mx - S.d * 7 - p.x) * 0.2 + push * dt * 0.5; p.y += (my - p.y) * 0.1;
-            d.vx = d.vy = 0; p.vx = p.vy = 0;
-        });
-    }
-
-    /* ---- defenders (the ones you're not controlling) ---- */
-    function defJob(p, dt, car) {
-        var a = p.a || {}, d = S.d, QB = S.O.QB, b = S.ball;
-        if (p.eng) { if (car) want(p, car.x, car.y, 0.25); else want(p, QB.x, QB.y, 0.25); return; }
-        if (S.turn) {                                            // block for our returner
-            if (p === car) return;
-            var foe = car ? nearestFoe(p, car, 110) : null;
-            if (foe) { want(p, foe.x, foe.y, 0.95); if (dist(p, foe) < 12 && !foe.eng && chance(dt * 3)) engage(foe, p, 1.3); }
-            else if (car) want(p, car.x - d * 40, car.y + (p.y > car.y ? 30 : -30), 0.8);
-            return;
-        }
-        // the ball is in the air: break on it
-        if (b.st === "air" && b.tgt) {
-            var ttl = b.T - b.t, react = 0.08 + (10 - p.skl) * 0.03;
-            var dl = hyp(p.x - b.tx, p.y - b.ty);
-            if (b.t > react && dl < p.vmax * (ttl + 0.25) + 18 && dl < 230) { want(p, b.tx, b.ty, 1); return; }
-        }
-        if (b.st === "loose") { want(p, b.x, b.y, 1); return; }
-        // somebody's running with it past the line (or it's caught): everyone runs to the ball
-        var running = car && car.side === "O" && (S.caught || S.past || (S.runSeen && S.t > 0.25 + (10 - p.skl) * 0.03 + (p.bite || 0)) || (car === QB && S.qb.mode === "run"));
-        if (running && a.t !== "rush") { tacklePursuit(p, car, dt); return; }
-        if (p.bite > 0 && S.t < p.bite) { want(p, p.x - d * 30, p.y, 0.7); return; }
+    function steer(p) {
+        var B = ball(); if (!B) return;
+        var st = +B._qA;
+        if (p.id === E.userId) { userSteer(p, st); return; }
+        if (p._K71) return;
+        if (E.phase === "call" || E.phase === "pick") { p._G71 = 0; return; }
+        if (E.phase !== "live") return;
+        var a = E.assign[p.id];
+        if (!a || !(st === 1 || st === 2 || st === 18 || (st === 19 && a.t === "rush"))) return;   // in the air / after the catch: the engine's pursuit
+        var Q = qb(), d = dir(), by = +E.c._Xg1 || CY, tx = p.x, ty = p.y, sp = 1;
         switch (a.t) {
-            case "rush": rushQB(p, dt, car); return;
-            case "spy":
-                if (S.qb.mode === "scramble" || S.qb.mode === "run") { tacklePursuit(p, QB, dt); return; }
-                want(p, fx(6), QB.y, 0.7); return;
-            case "fill":
-                if (car && car !== QB) { tacklePursuit(p, car, dt); return; }
-                if (S.t < 0.5) { want(p, fx(-0.5), p.y + (S.by - p.y) * 0.3, 0.9); return; }
-                if (S.off.P.type === "pass") { want(p, fx(7), S.by + (p.y - S.by) * 1.3, 0.85); return; }
-                tacklePursuit(p, car || QB, dt); return;
-            case "man": manCover(p, a.who, dt); return;
-            case "zone": zoneCover(p, a, dt); return;
+            case "rush": if (Q) { tx = Q.x; ty = Q.y; } break;
+            case "contain": if (Q) { tx = Q.x + d * 12; ty = Q.y + a.side * 30; } break;
+            case "spy": if (Q) { tx = los() + d * 6 * YD; ty = Q.y; sp = 0.8; } break;
+            case "fill": { var rb = slots().RB; tx = los() - d * 10; ty = rb ? rb.y : by; } break;
+            case "man": {
+                var r = byId(a.who); if (!r) return;
+                var v = velOf(r); tx = r.x + v.x * 0.15 - d * 8; ty = r.y + v.y * 0.15 + (by - r.y) * 0.05; break;
+            }
+            case "zone": {
+                var lx = los() + d * a.dx * YD, ly = a.y, R = a.deep ? 120 : 78, best = null, bs = -1e9;
+                of().filter(eligible).forEach(function (r) {
+                    var dd = hyp(r.x - lx, (r.y - ly) * 1.2); if (dd > R + 30) return;
+                    var sc = -dd + depth(r) * (a.deep ? 9 : 2); if (sc > bs) { bs = sc; best = r; }
+                });
+                if (!best || (now() - E.snapT) < 350) { tx = lx; ty = ly; break; }
+                if (a.deep) { tx = los() + d * Math.max(a.dx, depth(best) + 4) * YD; ty = ly + (best.y - ly) * 0.65; }
+                else {
+                    tx = best.x - d * 10; ty = best.y + ((Q ? Q.y : by) - best.y) * 0.12;
+                    var ox = tx - lx, oy = ty - ly, ol = hyp(ox, oy); if (ol > R) { tx = lx + ox / ol * R; ty = ly + oy / ol * R; }
+                }
+                break;
+            }
         }
-        if (car) tacklePursuit(p, car, dt);
-    }
-    function rushQB(p, dt, car) {
-        var QB = S.O.QB, a = p.a, d = S.d;
-        var target = (car && car !== QB && (S.runSeen || S.caught)) ? car : QB;
-        if (target !== QB) { tacklePursuit(p, target, dt); return; }
-        var sp = 1;
-        if (a.contain) {                                         // stay outside the QB so he can't escape
-            var side = p.y < QB.y ? -1 : 1;
-            var cy = QB.y + side * 26;
-            if (Math.abs(p.x - QB.x) > 34) { want(p, QB.x + d * 10, cy, 0.92); return; }
-        }
-        if (a.crash) sp = 1.04;
-        pursue(p, QB, sp);
-    }
-    function tacklePursuit(p, car, dt) { pursue(p, car, 1); }
-    function manCover(p, r, dt) {
-        if (!r) return;
-        if (r.a && (r.a.t === "block" || r.a.t === "pass" || r.a.t === "fake") && S.t > 0.6) {
-            // my man stayed in to block: help where the ball goes
-            if (S.qb.mode === "scramble") { tacklePursuit(p, S.O.QB, dt); return; }
-            want(p, fx(4), r.y, 0.6); return;
-        }
-        // react to where he WAS (reaction time from skill), stay a step inside and underneath
-        var lag = clamp(0.32 - p.skl * 0.025, 0.07, 0.3), h = r.hist, i = h.length - 1, past = h[0] || r;
-        while (i > 0 && h[i].t > S.t - lag) i--;
-        if (h[i]) past = h[i];
-        var tx = past.x + (r.x - past.x) * 0.4 - S.d * 7 + r.vx * 0.12, ty = past.y + (S.by - past.y) * 0.06 + r.vy * 0.12;
-        want(p, tx, ty, 1);
-    }
-    function zoneCover(p, a, dt) {
-        var QB = S.O.QB, lx = fx(a.dx), ly = a.y;
-        if (S.t < 0.35) { want(p, lx, ly, 0.9); return; }
-        // look for the most dangerous receiver in my area
-        var R = a.deep ? 120 : 78, best = null, bs = -1e9;
-        ["WR1", "WR2", "WR3", "TE", "RB"].forEach(function (k) {
-            var r = S.O[k]; if (!validRecv(r)) return;
-            var dd = hyp(r.x - lx, (r.y - ly) * 1.2);
-            if (dd > R + 30) return;
-            var sc = -dd + depthOf(r) * (a.deep ? 9 : 2);
-            if (sc > bs) { bs = sc; best = r; }
-        });
-        if (!best) { want(p, lx, ly + (QB.y - ly) * 0.1, 0.8); return; }
-        if (a.deep) {                                            // stay deeper than anyone in my area
-            var dep = Math.max(a.dx, depthOf(best) + 4);
-            want(p, fx(dep), ly + (best.y - ly) * 0.65, 1);
-        } else {                                                 // sit between him and the QB
-            var tx = best.x - S.d * 10, ty = best.y + (QB.y - best.y) * 0.12;
-            var ox = tx - lx, oy = ty - ly, ol = hyp(ox, oy);
-            if (ol > R) { tx = lx + ox / ol * R; ty = ly + oy / ol * R; }
-            want(p, tx, ty, 0.95);
-        }
+        var dist = hyp(tx - p.x, ty - p.y);
+        if (dist < 3) { p._G71 = 0; return; }
+        p._G71 = sp * clamp(dist / 14, 0.25, 1);
+        p._I71 = _R71(p.x, p.y, tx, ty);
     }
 
-    /* ---- ball carrier AI (CPU) ---- */
-    function openLane(p, scramble) {
-        var gx = p.side === "O" ? S.d : -S.d;
-        var bestA = 0, bestS = -1e9;
-        for (var k = -6; k <= 6; k++) {
-            var ang = k * (scramble ? 0.24 : 0.2), cx = Math.cos(ang) * gx, cy = Math.sin(ang);
-            var px = p.x + cx * 60, py = p.y + cy * 60;
-            var sc = cx * gx * 60;
-            var danger = 0;
-            S.all.forEach(function (q) {
-                if (q.side === p.side || q.down > 0 || q.eng) return;
-                var dd = hyp(q.x - px, q.y - py);
-                if (dd < 75) danger += (75 - dd) * (75 - dd) / 75;
-            });
-            sc -= danger * 1.15;
-            if (py < TOP + 14 || py > BOT - 14) sc -= 140;
-            if (scramble) sc += Math.abs(cy) * 18;
-            if (sc > bestS) { bestS = sc; bestA = ang; }
-        }
-        var lx = Math.cos(bestA) * gx, ly = Math.sin(bestA);
-        return { x: lx, y: ly };
-    }
-    function runner(p, dt) {
-        var a = p.a || {};
-        if (a.gapT > 0) { a.gapT -= dt; want(p, fx(1.5), S.runGapY, 1); if (depthOf(p) > -0.2) a.gapT = 0; return; }
-        var dir = openLane(p, false);
-        var sp = 1;
-        // jukes: a defender is right in front of him and closing
-        if (p.jukeCd > 0) p.jukeCd -= dt;
-        if (p.jukeT > 0) { p.jukeT -= dt; p.dvx = p.jvx; p.dvy = p.jvy; return; }
-        var th = null, td = 34;
-        S.all.forEach(function (q) {
-            if (q.side === p.side || q.down > 0 || q.eng || q.stum > 0) return;
-            var dd = dist(p, q), ahead = (q.x - p.x) * (p.side === "O" ? S.d : -S.d);
-            if (dd < td && ahead > -4) { td = dd; th = q; }
-        });
-        var tryJuke = false;
-        if (th && td > 14 && p.jukeCd <= 0 && p.lastTh !== th) { p.lastTh = th; tryJuke = chance(0.1 + p.skl * 0.03 + p.spd * 0.01); }
-        if (tryJuke) {
-            var side = (th.y > p.y) ? -1 : 1;
-            if (p.y + side * 40 < TOP + 10 || p.y + side * 40 > BOT - 10) side = -side;
-            p.jvx = dir.x * p.vmax * 0.5; p.jvy = side * p.vmax * 1.05;
-            p.jukeT = 0.22; p.jukeCd = 1.6; p.juking = th; D.debug.jukes = (D.debug.jukes || 0) + 1;
-            if (th !== S.user && chance(0.12 + (p.skl - th.skl) * 0.04)) th.stum = 0.3;   // froze him
-            return;
-        }
-        // QBs slide instead of taking a big hit
-        if (p === S.O.QB && th && td < 24 && depthOf(p) > 2 && p.str < 7 && chance(0.6)) { p.slideT = 0.01; dead({ kind: "slide", who: p }); return; }
-        p.dvx = dir.x * p.vmax * sp; p.dvy = dir.y * p.vmax * sp;
-    }
-
-    /* ---- you ---- */
-    var K = {}, PTR = { down: false, sx: 0, sy: 0, t0: 0, moved: false, lastTap: 0, id: null };
-    function selectUser(p) {
-        if (!p || p.side !== (S.turn ? p.side : "D")) return;
-        S.user = p;
-        if (S.phase === "presnap" && S.pickT < 0) { S.pickT = S.t; uiHint(""); }
-    }
-    function userControl(dt) {
-        var u = S.user;
-        if (!u || D.auto) return;
-        S.swim = 0;
-        if (u.down > 0) { u.dvx = u.dvy = 0; return; }
-        if (u.dive > 0) return;
+    /* ======================================================================
+       You
+       ====================================================================== */
+    var K = {}, PTR = { down: false, sx: 0, sy: 0, t0: 0, moveOk: false, cand: null, x0: 0, y0: 0 };
+    function userSteer(p, st) {
+        if (E.auto) return;
+        if (st === 0 || E.phase !== "live") { p._G71 = 0; return; }
         var ix = (K.d || K.arrowright ? 1 : 0) - (K.a || K.arrowleft ? 1 : 0), iy = (K.s || K.arrowdown ? 1 : 0) - (K.w || K.arrowup ? 1 : 0);
-        var vx = 0, vy = 0;
-        if (ix || iy) { var l = hyp(ix, iy); vx = ix / l; vy = iy / l; }
-        else if (PTR.down && PTR.moveOk) {
-            var w = toWorld(PTR.sx, PTR.sy), dx = w.x - u.x, dy = w.y - u.y, dl = hyp(dx, dy);
-            if (dl > 5) { vx = dx / dl * Math.min(1, dl / 16); vy = dy / dl * Math.min(1, dl / 16); }
+        if (ix || iy) { p._G71 = 1; p._I71 = _R71(0, 0, ix, iy); return; }
+        if (PTR.down && PTR.moveOk) {
+            var w = toWorld(PTR.sx, PTR.sy), dd = hyp(w.x - p.x, w.y - p.y);
+            if (dd > 5) { p._G71 = Math.min(1, dd / 18); p._I71 = _R71(p.x, p.y, w.x, w.y); return; }
         }
-        var sp = u.vmax * 1.04 * (u === carrier() ? 0.97 : 1);
-        u.dvx = vx * sp; u.dvy = vy * sp;
-        if (u.eng && Math.abs(vy) > 0.5) S.swim = 0.3;         // working across the blocker helps shed him
-        if (u.eng) { u.dvx *= 0.25; u.dvy *= 0.25; }
+        p._G71 = 0;
     }
-    function userDive() {
-        var u = S && S.user;
-        if (!u || S.phase !== "live" || u.down > 0 || u.dive > 0 || u.eng) return;
-        var vx = u.vx, vy = u.vy, l = hyp(vx, vy);
-        if (l < 20) { vx = u.face; vy = 0; l = 1; }
-        u.dive = 0.32; u.vx = vx / l * u.vmax * 1.3; u.vy = vy / l * u.vmax * 1.3; u.dvx = u.vx; u.dvy = u.vy; u.anim = "dive"; u.at = 0;
+    function pickUser(p) {
+        if (!p) return;
+        E.userId = p.id;
+        if (E.phase === "pick" && !E.pickT) { E.pickT = now(); uiHint(""); }
     }
     function userSwitch() {
-        if (!S || S.phase !== "live" || S.turn) return;
-        var b = S.ball, best = null, bd = 1e9, tx = b.st === "air" ? b.tx : b.x, ty = b.st === "air" ? b.ty : b.y;
-        S.all.forEach(function (p) { if (p.side !== "D" || p === S.user || p.down > 0) return; var dd = hyp(p.x - tx, p.y - ty); if (dd < bd) { bd = dd; best = p; } });
-        if (best) S.user = best;
+        if (!E.on || E.phase !== "live") return;
+        var B = ball(); if (!B) return;
+        var best = null, bd = 1e9;
+        df().forEach(function (p) { if (p.id === E.userId || +p._wu1 === 4) return; var d = hyp(p.x - B.x, p.y - B.y); if (d < bd) { bd = d; best = p; } });
+        if (best) { E.userId = best.id; try { _AB(5, 1, false); } catch (x) { } }
     }
-
-    /* ---- tackles ---- */
-    function tackles(dt) {
-        var car = carrier();
-        if (!car || car.down > 0) return;
-        var foes = car.side === "O" ? "D" : "O";
-        var hits = 0, made = false, by = null;
-        S.all.forEach(function (q) {
-            if (q.side !== foes || q.down > 0 || q.stum > 0 || q.eng) return;
-            if (q.tackCd > 0) { q.tackCd -= dt; return; }
-            var reach = q.dive > 0 ? 20 : 13;
-            if (dist(q, car) > reach) return;
-            hits++;
-            q.tackCd = 0.32;
-            var p = 0.74 + ((q.str + q.skl) - (car.str + car.spd * 0.5)) * 0.03 + (q.dive > 0 ? 0.18 : 0) + (q === S.user ? 0.08 : 0) + (hits - 1) * 0.15 - (car.jukeT > 0 || car.juking === q ? 0.18 : 0);
-            if (car === S.O.QB && S.qb.mode !== "run" && depthOf(car) < 0) p += 0.15;   // QBs in the pocket go down
-            D.debug.tAtt = (D.debug.tAtt || 0) + 1;
-            if (chance(clamp(p, 0.15, 0.95))) { made = true; by = q; }
-            else { D.debug.tMiss = (D.debug.tMiss || 0) + 1; q.stum = 0.32; car.slow = 0; car.vx *= 0.6; car.vy *= 0.6; if (q === S.user) uiBanner("MISSED TACKLE", "", 0.6); }
-        });
-        if (made) {
-            var sack = car === S.O.QB && !S.thrown && depthOf(car) < 0 && S.qb.mode !== "run";
-            // fumbles
-            var fp = (sack ? 0.07 : 0.018) + (by.str - car.str) * 0.004 + (by.dive > 0 ? 0.01 : 0);
-            if (!S.turn && chance(clamp(fp, 0.005, 0.12))) {
-                var b = S.ball; b.st = "loose"; b.h = null; b.t = 0; b.x = car.x; b.y = car.y; b.vx = rnd(-90, 90); b.vy = rnd(-70, 70);
-                car.down = 1.1; car.anim = "fall"; car.at = 0;
-                uiBanner("FUMBLE!", "", 1);
-                return;
-            }
-            car.down = 1.2; car.anim = "fall"; car.at = 0;
-            car.x += car.vx * 0.06; car.y += car.vy * 0.04;    // falls forward a little
-            dead({ kind: sack ? "sack" : "tackle", who: by });
-        }
-    }
-
-    /* ---- end of a play ---- */
-    function checkDead() {
-        if (S.phase !== "live") return;
-        var car = carrier();
-        if (!car) { if (S.t > 9) incomplete("INCOMPLETE"); return; }
-        if (car.y < TOP - 2 || car.y > BOT + 2) return dead({ kind: "oob" });
-        var sp = (car.x - MID) / (S.d * YD);
-        if (car.side === "O") {
-            if (sp >= 50) return dead({ kind: "td" });
-            if (sp <= -50 && car.down > 0) return dead({ kind: "safety" });
-        } else {
-            if (sp <= -50) return dead({ kind: "pick6" });
-        }
-        if (S.t > 14) dead({ kind: "tackle" });
-    }
-    function dead(r) {
-        if (S.phase !== "live") return;
-        var car = carrier(), b = S.ball;
-        S.phase = "dead"; S.t = 0;
-        S.res = r;
-        var endX = car ? car.x : null;
-        r.endSpot = car ? clamp((endX - MID) / (S.d * YD), -60, 60) : S.spot;
-        r.car = car;
-        if (b.st === "held") b.st = "dead";
-        S.all.forEach(function (p) { p.eng = null; p.dvx = p.dvy = 0; });
-        if (car && r.kind !== "td" && r.kind !== "pick6") car.down = Math.max(car.down, 0.9);
-        // what happened, in words
-        var gain = Math.round(r.endSpot - S.spot), T = "", sub = "";
-        if (S.turn) {
-            if (r.kind === "pick6") { T = "PICK SIX!"; sub = (car ? car.name.toUpperCase() : "") + " TAKES IT TO THE HOUSE"; }
-            else { T = "TURNOVER!"; sub = "YOUR BALL"; }
-        } else switch (r.kind) {
-            case "inc": T = r.txt || "INCOMPLETE"; sub = r.who && r.who === S.user ? r.who.name.toUpperCase() : ""; break;
-            case "td": T = "TOUCHDOWN"; sub = S.offName.toUpperCase(); break;
-            case "safety": T = "SAFETY!"; sub = "TWO POINTS"; break;
-            case "sack": T = "SACK!"; sub = (r.who ? r.who.name.toUpperCase() + " · " : "") + "LOSS OF " + Math.abs(gain); break;
-            case "slide": T = "QB SLIDES"; sub = gain >= 0 ? "GAIN OF " + gain : "LOSS OF " + (-gain); break;
-            case "oob": T = "OUT OF BOUNDS"; sub = gain >= 0 ? "GAIN OF " + gain : "LOSS OF " + (-gain); break;
-            default: T = gain > 0 ? "GAIN OF " + gain : (gain === 0 ? "NO GAIN" : "LOSS OF " + (-gain)); sub = r.who ? "TACKLE: " + r.who.name.toUpperCase() : "";
-        }
-        if (r.kind === "td" || r.kind === "pick6") { if (car) { car.anim = "celebrate"; car.at = 0; } }
-        uiBanner(T, sub, 1.6);
-        say("play: " + S.off.k + " vs " + S.call.play + "/" + S.call.dis + " " + r.kind + " gain " + gain + (S.fooled ? " (fooled)" : ""));
-        var st = D.stats, isPass = S.off.P.type === "pass" || S.thrown;
-        st.plays++;
-        if (S.turn) { st.to++; if (S.thrown) st.int++; }
-        else if (r.kind === "sack") { st.sack++; st.pass++; st.passYds += gain; }
-        else if (isPass && !S.qb.carrier) { st.pass++; if (r.kind !== "inc") { st.comp++; st.passYds += gain; } if (S.qb.mode === "run" || S.qb.mode === "scramble") st.scr++; }
-        else { st.run++; st.runYds += gain; }
-        if (r.kind === "td") st.td++;
-        st.yds.push(gain);
-    }
-    function afterPlay() {
-        var r = S.res, c = S.c, gain = 0;
-        // clock between plays
-        var inb = r.kind === "tackle" || r.kind === "sack" || r.kind === "slide";
-        if (inb && !S.turn) tick(S.off.hurry ? 2 : (S.off.milk ? 9 : 5));
-        var qOver = (+c._yt1 || 0) <= 0 && (+c._zt1 || 0) <= 0;
-        if (S.turn) {
-            if (r.kind === "pick6") return endDrive("pick6");
-            var sp = r.endSpot;
-            if (sp >= 50) sp = 30;                               // downed in his own end zone: touchback
-            S.spot = sp;
-            return endDrive("turnover", { msg: "" });
-        }
-        if (r.kind === "td") return endDrive("td");
-        if (r.kind === "safety") return endDrive("safety");
-        if (r.kind !== "inc") { gain = r.endSpot - S.spot; S.spot = clamp(r.endSpot, -49.5, 49.5); }
-        S.by = clamp(r.car && r.kind !== "inc" ? r.car.y : S.by, 268, 334);
-        S.togo -= gain;
-        if (S.togo <= 0) { S.down = 1; S.togo = Math.min(10, 50 - S.spot); if (r.kind !== "inc") uiBanner("FIRST DOWN", S.offName.toUpperCase(), 1.1); }
-        else S.down++;
-        S.togo = Math.max(1, Math.round(S.togo));
-        S.spot = Math.round(S.spot * 2) / 2;
-        if (S.down > 4) return endDrive("downs");
-        if (qOver) return endDrive("quarter", { down: S.down, togo: S.togo });
-        if (S.down === 4) {
-            var dec = fourthDown();
-            if (dec === "fg") return endDrive("fg");
-            if (dec === "punt") return endDrive("punt");
-            uiBanner("4TH DOWN", S.offName.toUpperCase() + " IS GOING FOR IT", 1.4);
-        }
-        setupPlay();
-    }
-
-    /* clock: the game's own countdown, one second at a time */
-    function tick(n) {
-        var c = S.c;
-        for (var i = 0; i < n; i++) {
-            if ((+c._yt1 || 0) <= 0 && (+c._zt1 || 0) <= 0) break;
-            c._EF1 = (+c._EF1 || 0) + 1;
-            D.ticking = true;
-            try { oxG1(c, c); } finally { D.ticking = false; }
-        }
-    }
-
-    /* ---- movement ---- */
-    function moveAll(dt) {
-        var car = carrier();
-        S.all.forEach(function (p) {
-            if (p.down > 0) { p.down -= dt; p.vx *= 0.85; p.vy *= 0.85; p.x += p.vx * dt; p.y += p.vy * dt; p.at += dt; return; }
-            if (p.stum > 0) { p.stum -= dt; p.vx *= 0.9; p.vy *= 0.9; p.x += p.vx * dt; p.y += p.vy * dt; p.at += dt; return; }
-            if (p.dive > 0) {
-                p.dive -= dt; p.x += p.vx * dt; p.y += p.vy * dt; p.at += dt;
-                if (p.dive <= 0) { p.down = 0.55; p.anim = "fall"; p.at = 0.3; }
-                return;
-            }
-            if (p.eng) { p.at += dt * 0.5; return; }
-            var acc = (p === car ? 1300 : 1100) * dt;
-            var ddx = p.dvx - p.vx, ddy = p.dvy - p.vy, dl = hyp(ddx, ddy);
-            if (dl > acc) { ddx = ddx / dl * acc; ddy = ddy / dl * acc; }
-            p.vx += ddx; p.vy += ddy;
-            var sp = hyp(p.vx, p.vy), cap = p.vmax * (p === S.user ? 1.04 : 1) * (p.jukeT > 0 ? 1.1 : 1);
-            if (sp > cap) { p.vx *= cap / sp; p.vy *= cap / sp; sp = cap; }
-            p.x += p.vx * dt; p.y += p.vy * dt;
-            p.at += dt * (0.4 + sp / 90);
-            if (Math.abs(p.vx) > 18) p.face = p.vx > 0 ? 1 : -1;
-            if (S.phase === "live") { p.hist.push({ t: S.t, x: p.x, y: p.y }); if (p.hist.length > 40) p.hist.shift(); }
-        });
-        // don't let players stand inside each other
-        var A = S.all;
-        for (var i = 0; i < A.length; i++) for (var j = i + 1; j < A.length; j++) {
-            var p = A[i], q = A[j];
-            if (p.eng === q || p.down > 0 || q.down > 0) continue;
-            if (p === car || q === car) continue;
-            var dx = q.x - p.x, dy = q.y - p.y, d2 = dx * dx + dy * dy;
-            if (d2 < 81 && d2 > 0.01) { var l = Math.sqrt(d2), o = (9 - l) * 0.5; dx /= l; dy /= l; p.x -= dx * o; p.y -= dy * o; q.x += dx * o; q.y += dy * o; }
-        }
-        // in the air, the ball's shadow follows; on the ground, it sits with its holder
-        var b = S.ball;
-        if (b.st === "held" && b.h) { b.x = b.h.x; b.y = b.h.y; }
-    }
-
-    /* ======================================================================
-       Camera and drawing
-       ====================================================================== */
-    function camFollow(snapNow) {
-        var cm = cam(), b = S.ball;
-        var fxp = b ? b.x : losX(), fyp = b ? b.y : S.by;
-        if (S.phase === "call" || S.phase === "presnap" || S.phase === "presnap0") { fxp = losX() - S.d * 40; fyp = S.by; }
-        if (b && b.st === "air") { fxp = b.x; fyp = b.y; }
-        var w = S.vw, h = S.vh;
-        oF52(cm, w, h);
-        var tx = clamp(fxp - w / 2, 0, ROOMW - w), ty = clamp(fyp - h / 2 - 50, 0, 540 - h);
-        if (snapNow) { S.camX = tx; S.camY = ty; }
-        else { S.camX += (tx - S.camX) * 0.1; S.camY += (ty - S.camY) * 0.1; }
-        oW52(cm, S.camX, S.camY);
-    }
+    function cam() { return _Vo._G52[0]; }
     function toWorld(cx, cy) {
         var cv = document.getElementById("canvas"), r = cv.getBoundingClientRect(), cm = cam();
         return { x: _T52(cm) + (cx - r.left) / r.width * _I52(cm), y: _V52(cm) + (cy - r.top) / r.height * _K52(cm) };
     }
+    function nearDefender(w, maxd) {
+        var best = null, bd = maxd;
+        df().forEach(function (p) { var d = hyp(p.x - w.x, (p.y - 14) - w.y); if (d < bd) { bd = d; best = p; } });
+        return best;
+    }
+    W.addEventListener("keydown", function (e) {
+        if (!E.on) return;
+        var k = (e.key || "").toLowerCase();
+        var set = document.getElementById("rb-set");
+        if (set && set.style.display === "flex") return;
+        K[k] = true;
+        if (E.phase === "call") {
+            if (k.length === 1 && k >= "1" && k <= "8") { E.call.play = DPLAYS[+k - 1].k; uiCall(); }
+            if (k === "enter") callDone();
+        } else if (E.phase === "pick") {
+            if (k === "enter" || k === " ") { if (E.userId < 0) pickUser(slots().MLB); E.pickT = now() - 500; }
+        } else if (E.phase === "live") {
+            if (k === "e" || k === "q" || k === " ") userSwitch();
+        }
+        if (/^(w|a|s|d|e|q| |arrowup|arrowdown|arrowleft|arrowright)$/.test(k)) e.preventDefault();
+    }, true);
+    W.addEventListener("keyup", function (e) { K[(e.key || "").toLowerCase()] = false; }, true);
+    W.addEventListener("blur", function () { K = {}; PTR.down = false; });
+    W.addEventListener("pointerdown", function (e) {
+        if (!E.on || (e.target.closest && e.target.closest("#rb-def .pc, #rb-set, #rb-hit"))) return;
+        if (E.phase !== "pick" && E.phase !== "live") return;
+        var w = toWorld(e.clientX, e.clientY);
+        PTR.down = true; PTR.sx = e.clientX; PTR.sy = e.clientY; PTR.t0 = Date.now(); PTR.moveOk = true; PTR.x0 = e.clientX; PTR.y0 = e.clientY;
+        if (E.phase === "pick") { var p = nearDefender(w, 30); if (p) { pickUser(p); try { _AB(5, 1, false); } catch (x) { } } PTR.moveOk = false; return; }
+        var q = nearDefender(w, 16);
+        PTR.cand = (q && q.id !== E.userId) ? q : null;                // a quick tap on a teammate switches to him
+    }, true);
+    W.addEventListener("pointermove", function (e) { if (PTR.down) { PTR.sx = e.clientX; PTR.sy = e.clientY; PTR.moveOk = true; } }, true);
+    W.addEventListener("pointerup", function (e) {
+        if (E.on && E.phase === "live" && PTR.down && PTR.cand && Date.now() - PTR.t0 < 230 && hyp(e.clientX - PTR.x0, e.clientY - PTR.y0) < 14) {
+            E.userId = PTR.cand.id; try { _AB(5, 1, false); } catch (x) { }
+        }
+        PTR.down = false; PTR.cand = null;
+    }, true);
+    W.addEventListener("pointercancel", function () { PTR.down = false; }, true);
 
+    /* ======================================================================
+       The engine reads its inputs from the CPU's "player" during its drive
+       ====================================================================== */
+    function spoof() { return E.on && E.c && E.c._qA == 2; }
+    function inputClear() { A.down = false; A.press = 0; A.keys = {}; A.sx = 240; A.sy = 135; }
+    var o__w = W.__w, o_zB = W._zB, o_GA1 = W._GA1, o_ts1 = W._ts1, o_vs1 = W._vs1, o_Kw = W._Kw, o_Nw = W._Nw, o_rt1 = W._rt1, o_st1 = W._st1;
+    W.__w = function (b) { if (!spoof()) return o__w(b); b = +b; return b === 0 ? (A.down ? 0 : 1) : (b === 1 && A.down ? 1 : 0); };
+    W._zB = function (b) { if (!spoof()) return o_zB(b); return +b === 1 && A.press > 0 ? 1 : 0; };
+    W._GA1 = function (k) { if (!spoof()) return o_GA1(k); return A.keys[+k] ? 1 : 0; };
+    W._ts1 = function (d) { if (!spoof()) return o_ts1(d); return A.sx; };
+    W._vs1 = function (d) { if (!spoof()) return o_vs1(d); return A.sy; };
+    if (typeof o_Kw === "function") W._Kw = function (a, b) { if (!spoof()) return o_Kw(a, b); return 0; };
+    if (typeof o_Nw === "function") W._Nw = function (a, b) { if (!spoof()) return o_Nw(a, b); return 0; };
+    if (typeof o_rt1 === "function") W._rt1 = function (a, b) { if (!spoof()) return o_rt1(a, b); return A.down ? 1 : 0; };
+    if (typeof o_st1 === "function") W._st1 = function (a, b) { if (!spoof()) return o_st1(a, b); return A.press > 0 ? 1 : 0; };
+    function installView() {                                         // the view's mouse position in the room
+        try {
+            var P = Object.getPrototypeOf(_Vo);
+            if (!P || P.__rbDef) return;
+            var oEs = P._Es1, oFs = P._Fs1;
+            P._Es1 = function () { return spoof() ? A.wx : oEs.apply(this, arguments); };
+            P._Fs1 = function () { return spoof() ? A.wy : oFs.apply(this, arguments); };
+            P.__rbDef = true;
+        } catch (x) { fail(x); }
+    }
+
+    /* ======================================================================
+       Drawing: rings under your defenders, stars
+       ====================================================================== */
     var CS = {};
     function cspr(key, w, h, paint) {
         if (CS[key] !== undefined) return CS[key];
-        try {
-            var cv = document.createElement("canvas"); cv.width = w; cv.height = h;
-            paint(cv.getContext("2d"), w, h);
-            return (CS[key] = rbSpriteFromCanvas(cv, "rbd_" + key));
-        } catch (x) { return (CS[key] = -1); }
+        try { var cv = document.createElement("canvas"); cv.width = w; cv.height = h; paint(cv.getContext("2d"), w, h); return (CS[key] = rbSpriteFromCanvas(cv, "rbd_" + key)); }
+        catch (x) { return (CS[key] = -1); }
     }
     function ring(col) {
         return cspr("ring" + col, 30, 14, function (c) {
@@ -1253,66 +621,32 @@
             c.beginPath(); c.ellipse(15, 7, 13, 5.2, 0, 0, 6.2832); c.fill(); c.stroke();
         });
     }
-    function drawLine(c, x, col, alpha) {
-        var px = cspr("px", 1, 1, function (g) { g.fillStyle = "#fff"; g.fillRect(0, 0, 1, 1); });
-        if (px < 0) return;
-        _9s(c, px, 0, x, (TOP + BOT) / 2 - 4, 3, BOT - TOP + 6, 0, bgr(col), alpha);
-    }
-    function sprFor(p) {
-        var car = carrier(), withBall = p === car;
-        var f = Math.floor(p.at * 9);
-        if (p.anim === "celebrate") return [SPR.celebrate, f % 2];
-        if (p.dive > 0) return [withBall ? SPR.diveBall : SPR.dive, Math.min(2, Math.floor((0.32 - p.dive) / 0.11))];
-        if (p.down > 0 || (S.phase === "dead" && p === (S.res && S.res.car) && S.res.kind !== "td" && S.res.kind !== "pick6")) {
-            if (p.slideT) return [SPR.slide, Math.min(6, Math.floor(p.at * 12))];
-            return [withBall ? SPR.fallBall : SPR.fall, p.at > 0.15 ? 1 : 0];
-        }
-        if (p === S.O.QB && S.phase === "live" && p.anim === "throw" && p.at < 0.25) return [SPR.qbThrow, 0];
-        if (p === S.O.QB && S.phase === "live" && withBall && (S.qb.mode === "read")) return [SPR.qbAim, 3];
-        var sp = hyp(p.vx, p.vy);
-        if (p.eng) return [SPR.stand, 1];
-        if (sp > 22) {
-            if (p === S.O.QB && withBall && S.qb.mode === "drop") return [SPR.qbWalk, Math.floor(p.at * 5) % 2];
-            return [withBall ? SPR.runBall : SPR.run, Math.floor(p.at * 2.2) % 6];
-        }
-        if (withBall) return [SPR.standBall, 0];
-        return [SPR.stand, S.phase === "live" ? 0 : p.frame0];
-    }
-    function draw(c) {
-        if (!S || !S.d) return;
-        var showLines = S.phase !== "dead";
-        if (showLines) {
-            drawLine(c, losX(), "#3d8bff", 0.75);
-            if (S.spot + S.togo < 50) drawLine(c, spotX(S.spot + S.togo), "#ffd400", 0.8);
-        }
-        var A = S.all.slice().sort(function (a, b) { return a.y - b.y; });
-        var sh = cspr("sh", 22, 8, function (g) { g.fillStyle = "rgba(0,0,0,0.32)"; g.beginPath(); g.ellipse(11, 4, 10, 3.4, 0, 0, 6.2832); g.fill(); });
-        var pre = S.phase === "call" || S.phase === "presnap" || S.phase === "presnap0";
+    function drawRings(c) {
+        if (!E.on || (E.phase !== "pick" && E.phase !== "live" && E.phase !== "call")) return;
         var rb = ring("rgb(56,132,255)"), rr = ring("rgb(255,52,52)");
-        A.forEach(function (p) {
-            if (sh >= 0) _9s(c, sh, 0, p.x, p.y + 1, 2, 2, 0, 16777215, 1);
-            if (p.side === "D" && !S.turn || (S.turn && p === S.user)) {
-                if (p === S.user && rr >= 0) _9s(c, rr, 0, p.x, p.y, 2, 2, 0, 16777215, 0.75 + 0.25 * Math.sin(Date.now() / 120));
-                else if (pre && S.phase === "presnap" && rb >= 0) _9s(c, rb, 0, p.x, p.y, 2, 2, 0, 16777215, 0.9);
-            }
+        df().forEach(function (p) {
+            if (p.id === E.userId) { if (rr >= 0) _9s(c, rr, 0, p.x, p.y + 1, 2, 2, 0, 16777215, 0.75 + 0.25 * Math.sin(Date.now() / 120)); }
+            else if (E.phase === "pick" && rb >= 0) _9s(c, rb, 0, p.x, p.y + 1, 2, 2, 0, 16777215, 0.9);
         });
-        var tnow = Date.now();
-        A.forEach(function (p) {
-            var sf = sprFor(p);
-            _7g1(p.kit, p.kit);
-            _9s(p.kit, sf[0], sf[1], p.x, p.y, 2 * p.face, 2, 0, 16777215, 1);
-            _is();
-            if (p.star && p.down <= 0 && S.phase !== "dead") {
-                var a = (Math.sin(tnow / 200) + 1) / 2;
-                var col = p.side === "D" ? 255 : 65535;
-                _9s(c, SPR.star, 0, p.x, p.y - 40, 2, 2, 0, col, 0.35 + a * 0.65);
-            }
-        });
-        var b = S.ball;
-        if (b && (b.st === "air" || b.st === "loose" || (b.st === "dead" && !b.h))) {
-            if (sh >= 0) _9s(c, sh, 0, b.x, b.y, 0.8, 1.2, 0, 16777215, 0.8);
-            _9s(c, SPR.ball, Math.floor(tnow / 70) % 4, b.x, b.y - b.z - 6, 2, 2, 0, 16777215, 1);
+    }
+    /* red stars: the CPU's star defenders while you have the ball */
+    var STAR = { key: "", ids: {} };
+    function cpuDfStar(c, dm) {
+        var uid = teamUid(c, c._No ? 0 : 1), key = uid + ":" + c._aE1;
+        if (STAR.key !== key) { STAR.key = key; STAR.ids = {}; }
+        if (STAR.ids[dm.id] === undefined) {
+            var same = insts(103).filter(function (p) { return p._4r == dm._4r; }).sort(function (a, b) { return a.y - b.y; });
+            var ros = pickPos((W.RB_ROSTERS && RB_ROSTERS[String(uid)]) || [], +dm._4r, same.length);
+            for (var j = 0; j < same.length; j++) STAR.ids[same[j].id] = rating(ros[j]) >= 9;
+            if (STAR.ids[dm.id] === undefined) STAR.ids[dm.id] = false;
         }
+        return STAR.ids[dm.id];
+    }
+    function starFor(dm) {
+        var r = +dm._4r;
+        if (E.on) return dm.rbStar ? (r >= 6 ? 255 : 65535) : 0;      // yours on defense: red, theirs on offense: yellow
+        if (r >= 6 && r <= 9 && dm._lk2 !== undefined) { var c = _Qm(99)[0]; return c && cpuDfStar(c, dm) ? 255 : 0; }
+        return 0;
     }
 
     /* ======================================================================
@@ -1370,13 +704,13 @@
         UI.pc.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
         UI.pc.addEventListener("click", function (e) {
             e.stopPropagation();
-            var t = e.target.closest("[data-k]"); if (!t || !S) return;
+            var t = e.target.closest("[data-k]"); if (!t || !E.on) return;
             var k = t.getAttribute("data-k"), v = t.getAttribute("data-v");
-            if (k === "play") S.call.play = v;
-            else if (k === "dis") S.call.dis = v;
-            else if (k === "sim") { endDrive("sim"); return; }
+            if (k === "play") E.call.play = v;
+            else if (k === "dis") E.call.dis = v;
+            else if (k === "sim") { simRest(); return; }
             else if (k === "go") { callDone(); return; }
-            else { S.call.adj[k] = v === "true" ? true : (v === "false" ? false : v); }
+            else E.call.adj[k] = v === "true" ? true : (v === "false" ? false : v);
             try { _AB(5, 1, false); } catch (x) { }
             uiCall();
         });
@@ -1392,13 +726,13 @@
     function spotText(sp) {
         var y = Math.round(50 - Math.abs(sp));
         if (y >= 50) return "MIDFIELD";
-        return (sp < 0 ? S.offName : S.defName).toUpperCase().slice(0, 12) + " " + y;
+        return (sp < 0 ? E.offName : E.defName).toUpperCase().slice(0, 12) + " " + y;
     }
     function uiCall() {
         ui();
-        var call = S.call, h = "";
-        var dd = ordinal(S.down) + " & " + (S.spot + S.togo >= 50 ? "GOAL" : S.togo);
-        h += '<div class="hd"><div class="tag"><i>DEFENSE</i></div><b>' + dd + '</b><span>' + spotText(S.spot) + " · " + S.offName.toUpperCase() + " BALL</span>" +
+        var call = E.call, h = "";
+        var dd = ordinal(E.down) + " & " + (E.spot + E.togo >= 50 ? "GOAL" : E.togo);
+        h += '<div class="hd"><div class="tag"><i>DEFENSE</i></div><b>' + dd + '</b><span>' + spotText(E.spot) + " · " + E.offName.toUpperCase() + " BALL</span>" +
              '<button class="sim" data-k="sim">SIM REST OF DRIVE</button></div>';
         h += '<div class="grid">';
         DPLAYS.forEach(function (p, i) {
@@ -1416,132 +750,85 @@
         h += '<button class="go" data-k="go"><i>READY<small>ENTER</small></i></button>';
         UI.pc.innerHTML = h;
         UI.pc.classList.add("on");
-        // show the look you picked right away so you can see it on the field
-        alignDefense(lookFor(call));
+        try { showLook(); } catch (x) { fail(x); }
     }
     function callDone() {
-        if (!S || S.phase !== "call") return;
+        if (!E.on || E.phase !== "call") return;
         try { _AB(5, 1, false); } catch (x) { }
         UI.pc.classList.remove("on");
-        alignDefense(lookFor(S.call));
-        S.phase = "presnap"; S.t = 0; S.pickT = -1; S.user = null;
+        try { showLook(); } catch (x) { fail(x); }
+        E.phase = "pick"; E.t0 = now(); E.pickT = 0; E.userId = -4;
         var touch = W.matchMedia && W.matchMedia("(pointer: coarse)").matches;
         uiHint(touch ? "TAP A <u>DEFENDER</u> TO CONTROL HIM · HE TURNS <em>RED</em>"
-                     : "CLICK A <u>DEFENDER</u> TO CONTROL HIM · <em>WASD</em> MOVE · <em>SPACE</em> DIVE · <em>E</em> SWITCH");
+                     : "CLICK A <u>DEFENDER</u> TO CONTROL HIM · <em>WASD</em> MOVE · <em>E</em> SWITCH");
     }
-    function uiHide() {
-        if (!UI) return;
-        UI.pc.classList.remove("on"); UI.hint.classList.remove("on"); UI.bn.classList.remove("on");
-    }
-
-    /* ---- input ---- */
-    function nearDefender(w, maxd) {
-        var best = null, bd = maxd;
-        S.all.forEach(function (p) { if (p.side !== "D") return; var dd = hyp(p.x - w.x, (p.y - 14) - w.y); if (dd < bd) { bd = dd; best = p; } });
-        return best;
-    }
-    W.addEventListener("keydown", function (e) {
-        if (!S) return;
-        var k = (e.key || "").toLowerCase();
-        if (document.getElementById("rb-set") && document.getElementById("rb-set").style.display === "flex") return;
-        K[k] = true;
-        if (S.phase === "call") {
-            if (k >= "1" && k <= "8") { S.call.play = DPLAYS[+k - 1].k; uiCall(); }
-            if (k === "enter") callDone();
-        } else if (S.phase === "presnap") {
-            if (k === "enter" || k === " ") { if (!S.user) selectUser(S.Dn.MLB); S.pickT = S.t - 0.5; }
-        } else if (S.phase === "live") {
-            if (k === " ") userDive();
-            if (k === "e" || k === "q") userSwitch();
-        }
-        if (/^(w|a|s|d|e|q| |arrowup|arrowdown|arrowleft|arrowright)$/.test(k)) e.preventDefault();
-    }, true);
-    W.addEventListener("keyup", function (e) { K[(e.key || "").toLowerCase()] = false; }, true);
-    W.addEventListener("blur", function () { K = {}; PTR.down = false; });
-    W.addEventListener("pointerdown", function (e) {
-        if (!S || e.target.closest && e.target.closest("#rb-def .pc, #rb-set, #rb-hit")) return;
-        if (S.phase === "call") return;
-        var w = toWorld(e.clientX, e.clientY), now = Date.now();
-        PTR.down = true; PTR.sx = e.clientX; PTR.sy = e.clientY; PTR.t0 = now; PTR.moveOk = true;
-        if (S.phase === "presnap") { var p = nearDefender(w, 30); if (p) { selectUser(p); try { _AB(5, 1, false); } catch (x) { } } PTR.moveOk = false; return; }
-        if (S.phase === "live") {
-            var q = nearDefender(w, 16);
-            PTR.cand = (q && q !== S.user && !S.turn) ? q : null;    // a quick tap on a teammate switches to him
-            PTR.x0 = e.clientX; PTR.y0 = e.clientY;
-            if (now - PTR.lastTap < 280) userDive();
-            PTR.lastTap = now;
-        }
-    }, true);
-    W.addEventListener("pointermove", function (e) { if (PTR.down) { PTR.sx = e.clientX; PTR.sy = e.clientY; PTR.moveOk = true; } }, true);
-    W.addEventListener("pointerup", function (e) {
-        if (S && S.phase === "live" && PTR.down && PTR.cand && Date.now() - PTR.t0 < 230 && hyp(e.clientX - PTR.x0, e.clientY - PTR.y0) < 14) {
-            S.user = PTR.cand; try { _AB(5, 1, false); } catch (x) { }
-        }
-        PTR.down = false; PTR.cand = null;
-    }, true);
-    W.addEventListener("pointercancel", function () { PTR.down = false; }, true);
+    function uiHide() { if (!UI) return; UI.pc.classList.remove("on"); UI.hint.classList.remove("on"); }
 
     /* ======================================================================
-       Red stars over the CPU's star defenders while you have the ball
+       Hooks
        ====================================================================== */
-    var STAR = { key: "", ids: {} };
-    function dfIsStar(c, dm) {
-        var uid = teamUid(c, c._No ? 0 : 1);
-        var key = uid + ":" + c._aE1;
-        if (STAR.key !== key) { STAR.key = key; STAR.ids = {}; }
-        if (STAR.ids[dm.id] === undefined) {
-            var all = _Qm(103) || [], same = [];
-            for (var i in all) if (all.hasOwnProperty(i) && all[i]._4r == dm._4r) same.push(all[i]);
-            same.sort(function (a, b) { return a.y - b.y; });
-            var ros = pickPos((W.RB_ROSTERS && RB_ROSTERS[String(uid)]) || [], +dm._4r, same.length);
-            for (var j = 0; j < same.length; j++) STAR.ids[same[j].id] = rating(ros[j]) >= 9;
-            if (STAR.ids[dm.id] === undefined) STAR.ids[dm.id] = false;
+    var o1E1 = W._1E1, ov11 = W._v11, opG1 = W._pG1, oqA1 = W._qA1, osb2 = W._sb2, o7g1 = W._7g1;
+    W._1E1 = function (dm, em) {
+        if (E.on && dm === E.c && dm._qA != 2) engStop("drive flow");          // score, quarter, punt...: your direction back
+        if (!E.on && dm && dm._3C == 3 && dm._Mo != dm._No && dm._aE1 !== E.simDrive && enabled(dm)) {
+            try { if (engStart(dm)) return; } catch (err) { fail(err); E.on = false; }
         }
-        return STAR.ids[dm.id];
-    }
-    var o7g1 = W._7g1;
+        return o1E1(dm, em);
+    };
+    W._v11 = function (dm, em, mm) {
+        if (!E.on || dm !== E.c) return ov11(dm, em, mm);
+        var c = dm;
+        if (c._Mo == c._No) { engStop("your ball"); return ov11(dm, em, mm); }
+        if (+c._Oo === 4) {
+            var dec = fourthDown();
+            if (dec !== "go") { engStop("4th down: " + dec); c._qA = 1; c._3C = dec === "fg" ? 6 : 5; o1E1(c, c); return; }
+            uiBanner("4TH DOWN", E.offName.toUpperCase() + " IS GOING FOR IT", 1.4);
+        }
+        var g = E.g, of1 = g._of1;
+        g._of1 = of1 ? 0 : 1;                                        // their colours on the offense, yours on defense
+        try { ov11(dm, em, true); } finally { g._of1 = of1; }
+        if (E.on && insts(105).length) { try { setupPlay(); } catch (err) { fail(err); } }
+    };
+    W._pG1 = function (dm, em) {
+        if (E.on && dm === E.c) { try { frame(); } catch (err) { fail(err); } }
+        return opG1(dm, em);
+    };
+    W._qA1 = function (dm, em) {
+        var r = oqA1(dm, em);
+        if (E.on && dm && dm._4r !== undefined) { try { steer(dm); } catch (err) { fail(err); } }
+        return r;
+    };
+    W._sb2 = function (dm, em) {
+        osb2(dm, em);
+        try { drawRings(dm); } catch (err) { fail(err); }
+    };
     W._7g1 = function (dm, em) {
-        if (!S && dm && dm._4r >= 6 && dm._4r <= 9 && dm._lk2 !== undefined && dm.id !== undefined) {
+        if (dm && dm._4r !== undefined && dm.id !== undefined) {
             try {
-                var c = _Qm(99)[0];
-                var bc = _Jm(dm, em, global._Rw);
-                if (c && bc && (bc._qA == 0 || bc._qA == 2) && dfIsStar(c, dm)) {
-                    var a = (Math.sin(Date.now() / 200) + 1) / 2;
-                    _9s(dm, SPR.star, 0, dm.x, dm.y - (+dm._mk2 || 0) - (+dm._Ts || 0) - 6, dm._bn, dm._cn, 0, 255, a);
+                var col = starFor(dm);
+                if (col) {
+                    var B = null; try { B = _Jm(dm, em, global._Rw); } catch (x) { }
+                    if (B && (B._qA == 0 || B._qA == 1 || B._qA == 2)) {
+                        var a = (Math.sin(Date.now() / 200) + 1) / 2;
+                        _9s(dm, 75, 0, dm.x, dm.y - (+dm._mk2 || 0) - (+dm._Ts || 0) - 6, dm._bn, dm._cn, 0, col, a);
+                    }
                 }
             } catch (x) { }
         }
         return o7g1(dm, em);
     };
-
-    /* ======================================================================
-       Hooks
-       ====================================================================== */
-    var o1E1 = W._1E1, oxG1 = W._xG1, oyJ1 = W._yJ1, osb2 = W._sb2, oE1 = W._oE1;
-    var last = 0;
-    W._1E1 = function (dm, em) {
-        if (S) return;                                           // a live drive is on: the drive text waits
-        if (dm && dm._3C == 3 && dm._Mo != dm._No && dm._aE1 !== D.simDrive && enabled(dm)) {
-            try { if (startDrive(dm)) return; } catch (err) { bail(err); return; }
-        }
-        return o1E1(dm, em);
+    /* a CPU touchdown in a live play: no "PAT or 2?" box for you; the game kicks its PAT the simulated way */
+    var oqY = W._qY;
+    if (typeof oqY === "function") W._qY = function (dm, em, mm) {
+        if (!E.on || !E.g || E.c._Mo == E.c._No) return oqY(dm, em, mm);
+        var g = E.g, so = g._so;
+        g._so = true;
+        try { return oqY(dm, em, mm); } finally { g._so = so; say("play over: code " + mm); }
     };
-    W._xG1 = function (dm, em) {
-        if (S && !D.ticking && dm === S.c) {
-            var now = performance.now(), dt = last ? Math.min(0.05, (now - last) / 1000) : 1 / 60;
-            last = now;
-            try { for (var k = 0; k < (D.speed | 0 || 1) && S; k++) step(dt); } catch (err) { bail(err); }
-        } else if (!S) last = 0;
-        return oxG1(dm, em);
-    };
-    if (typeof oyJ1 === "function") W._yJ1 = function (dm, em) { if (S) return; return oyJ1(dm, em); };
-    /* the game's camera re-aims itself every frame from the field position; during a live drive it uses ours */
-    var oW52 = W._W52, oF52 = W._F52;
-    W._W52 = function (cm, x, y) { if (S && S.d && cm === cam()) { x = S.camX; y = S.camY; } return oW52(cm, x, y); };
-    W._F52 = function (cm, w, h) { if (S && S.d && cm === cam()) { w = S.vw; h = S.vh; } return oF52(cm, w, h); };
-    W._sb2 = function (dm, em) {
-        osb2(dm, em);
-        if (S) { try { draw(dm); } catch (err) { bail(err); } }
-    };
-    console.log("[RB mod] playable defense ready");
+    /* while the CPU has the ball: no route lines (that would give its play away) and no QB stat box */
+    var obL1 = W._bL1, oxK1 = W._xK1, osS1 = W._sS1;
+    if (typeof osS1 === "function") W._sS1 = function (dm, em) { if (E.on && dm && dm._K71) return; return osS1(dm, em); };   // their QB/handoff circles
+    if (typeof obL1 === "function") W._bL1 = function (dm, em) { if (E.on) return; return obL1(dm, em); };
+    if (typeof oxK1 === "function") W._xK1 = function (dm, em) { if (E.on) return; return oxK1(dm, em); };
+    console.log("[RB mod] playable defense (engine) ready");
 })();
