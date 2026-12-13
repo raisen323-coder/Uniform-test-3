@@ -2126,6 +2126,337 @@ function rbSbFrame() {
     }
 }
 
+/* ---------- Exhibition ----------
+   Pick Exhibition on the main menu and you land on the game's own matchup screen (the one
+   Dynasty uses before a game) with two teams. Arrows next to each team name change that
+   team, and the YOU / CPU tag above each team picks which one you control. Play or Sim Game
+   starts the game; at the final whistle a results card offers another game or the menu.
+   It all runs in a scratch league: while an exhibition is on, the game can't write anything
+   to storage, so your Dynasty saves are never touched. Leaving goes back to the menu. */
+var RB_EX = { on: false, teams: [0, 1], you: 0, ui: null, fin: null, raf: false, waiting: false, staffed: false, done: false };
+
+function rbExRoom() { try { return _Vo._jx(); } catch (err) { return -1; } }   // 0 save-slot screen, 17 match, 21 matchup screen
+function rbExMaster() { try { return _2a1(92) ? _Jm(null, null, 92) : null; } catch (err) { return null; } }
+/* Ready once the game is on its save-slot screen with the league loaded. */
+function rbExReady() {
+    var m = rbExMaster();
+    try { return !!(m && rbExRoom() === 0 && m._CC >= 0 && _1n(m._CC) >= 32); } catch (err) { return false; }
+}
+function rbExTeamName(uid) {
+    var g = rbExMaster(), city = "";
+    try { city = _5n(_4n(g._CC, uid), "name"); } catch (err) {}
+    var nick = (typeof RB_TEAM_NICK !== "undefined" && RB_TEAM_NICK[uid]) || "";
+    return { city: String(city || ""), nick: String(nick || "") };
+}
+
+/* Make the team you control the master's "user team", with its real roster, fresh legs. */
+function rbExSetUser(g) {
+    var uid = RB_EX.teams[RB_EX.you];
+    g._7q = _4n(g._CC, uid);
+    g._Er = uid; g._Hr = uid;
+    g._Fr = _6n(_5n(g._7q, "conference"));
+    g._Gr = _6n(_5n(g._7q, "division"));
+    if (!g._TL) { try { g._TL = _IM(g, g, true); g._UL = _JM(g, g); g._KM = _IM(g, g, true); g._LM = _JM(g, g); } catch (err) {} }
+    if (!RB_EX.staffed) {
+        RB_EX.staffed = true;
+        try { _QM(g, g, 60, 90); } catch (err) {}
+        try { g._Un = _gM(g, g); } catch (err) {}
+    }
+    rbApplyRealRoster(g, g, g);
+    try {
+        for (var i = 0; i < _1n(g._sp); i++) { var p = _4n(g._sp, i); _yn(p, "teamid", uid); _yn(p, "condition", 100); }
+    } catch (err) {}
+}
+
+/* Start: build a scratch league, set the teams, go to the matchup screen. */
+function rbExStart() {
+    if (!rbExReady()) {                     // the game is still starting up: try again shortly
+        if (!RB_EX.waiting) {
+            RB_EX.waiting = true;
+            var t0 = Date.now();
+            (function wait() {
+                try {
+                    if (rbExReady()) { RB_EX.waiting = false; rbExStart(); return; }
+                    if (Date.now() - t0 > 20000) { RB_EX.waiting = false; rbMenuToast("The game is still loading - try again in a moment."); return; }
+                    setTimeout(wait, 200);
+                } catch (err) { RB_EX.waiting = false; }
+            })();
+        }
+        return false;
+    }
+    var g = rbExMaster();
+    RB_EX.on = true; RB_EX.done = false; RB_EX.staffed = false;
+    try {
+        _Gw(g, g);
+        _8n(0, 0, "Instances", 92);          // a fresh master; its save file name points at nothing, so it builds a new league
+        g = rbExMaster();
+        g._901 = 0; g._LF = 0; g._so = 0; g._to = 0; g._BM = false;
+        rbExSetUser(g);
+        g._1O = 0; g._8O = 0;
+        g._gH = 3;                          // "about to play" - Play / Sim Game go straight to kick-off
+        _in(21);
+        rbMenuHide();
+        return true;
+    } catch (err) {
+        console.log("[RB mod] exhibition couldn't start: " + err);
+        rbExQuit();
+        return false;
+    }
+}
+
+/* Back to the main menu: a clean reload, so nothing from the scratch league lingers. */
+function rbExQuit() {
+    RB_EX.on = true;                        // keep storage locked until the page is gone
+    try { location.reload(); } catch (err) {}
+}
+
+/* Change a team with the arrows (skipping the other team), or swap which side you control. */
+function rbExPick(side, dir) {
+    var t = RB_EX.teams, n = t[side];
+    do { n = (n + dir + 32) % 32; } while (n === t[1 - side]);
+    t[side] = n;
+    var g = rbExMaster();
+    if (side === RB_EX.you) rbExSetUser(g);
+    if (side === 0) g._1O = 0; else g._8O = 0;
+    rbExRefresh();
+}
+function rbExSwap(side) {
+    if (side === RB_EX.you) return;
+    RB_EX.you = side;
+    rbExSetUser(rbExMaster());
+    rbExRefresh();
+}
+/* Rebuild the matchup screen the same way the uniform buttons do. */
+function rbExRefresh() {
+    try {
+        var list = _Qm(138);
+        for (var k in list) { if (list.hasOwnProperty(k)) _wz(list[k]); }
+        _8n(0, 0, "Instances", 138);
+    } catch (err) { console.log("[RB mod] exhibition refresh failed: " + err); }
+    rbExUi();
+}
+
+/* ---------- Exhibition overlay: arrows and YOU / CPU tags on the matchup screen ---------- */
+function rbExCss() {
+    if (document.getElementById("rb-ex-css")) return;
+    var F = "'RBKanitBI','Arial Black',sans-serif", C = "'RBSairaC','Arial Narrow',sans-serif";
+    var css =
+        "#rb-ex{position:fixed;left:0;top:0;width:0;height:0;z-index:40;pointer-events:none}" +
+        "#rb-ex button{position:fixed;pointer-events:auto;cursor:pointer;border:0;padding:0;margin:0;-webkit-tap-highlight-color:transparent}" +
+        "#rb-ex .rb-ex-arrow{background:rgba(0,0,0,.28);border:2px solid #fff;border-radius:4px;box-shadow:0 2px 0 rgba(0,0,0,.45);transition:transform .1s,background .1s}" +
+        "#rb-ex .rb-ex-arrow:hover{background:rgba(255,255,255,.18)}" +
+        "#rb-ex .rb-ex-arrow:active{transform:translateY(2px);box-shadow:none}" +
+        "#rb-ex .rb-ex-arrow::after{content:'';position:absolute;left:50%;top:50%;border-style:solid;border-color:transparent;transform:translate(-50%,-50%)}" +
+        "#rb-ex .rb-ex-arrow.l::after{border-width:var(--a) calc(var(--a)*1.3) var(--a) 0;border-right-color:#fff;margin-left:-1px}" +
+        "#rb-ex .rb-ex-arrow.r::after{border-width:var(--a) 0 var(--a) calc(var(--a)*1.3);border-left-color:#fff;margin-left:1px}" +
+        "#rb-ex .rb-ex-chip{font-family:" + C + ";letter-spacing:.12em;color:#9fb0cc;background:rgba(6,10,20,.72);border:2px solid rgba(255,255,255,.35);border-radius:3px;transform:skewX(-10deg)}" +
+        "#rb-ex .rb-ex-chip span{display:inline-block;transform:skewX(10deg)}" +
+        "#rb-ex .rb-ex-chip:hover{color:#fff;border-color:#fff}" +
+        "#rb-ex .rb-ex-chip.you{color:#0a0f1a;background:#fff;border-color:#fff;box-shadow:0 0 12px rgba(255,255,255,.55);cursor:default}" +
+        "#rb-ex-final{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;background:rgba(3,6,14,.55);" +
+        "backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);opacity:0;transition:opacity .35s;color:#fff;font-family:" + C + "}" +
+        "#rb-ex-final.show{opacity:1}" +
+        "#rb-ex-final .st{position:relative;width:960px;height:540px;flex:none;transform-origin:center center}" +
+        "#rb-ex-final .card{position:absolute;left:150px;top:110px;width:660px;height:320px;background:linear-gradient(160deg,rgba(12,18,32,.96),rgba(6,9,18,.96));" +
+        "border:2px solid rgba(255,255,255,.12);box-shadow:0 20px 50px rgba(0,0,0,.6);transform:skewX(-6deg)}" +
+        "#rb-ex-final .in{position:absolute;inset:0;transform:skewX(6deg)}" +
+        "#rb-ex-final .kick{position:absolute;left:0;right:0;top:22px;text-align:center;font-size:14px;letter-spacing:5px;color:#9fb0cc}" +
+        "#rb-ex-final .side{position:absolute;top:50px;width:250px;text-align:center}" +
+        "#rb-ex-final .side.a{left:30px}#rb-ex-final .side.b{right:30px}" +
+        "#rb-ex-final .side img{width:84px;height:84px;object-fit:contain;filter:drop-shadow(0 4px 10px rgba(0,0,0,.6))}" +
+        "#rb-ex-final .side .nm{font-family:" + F + ";font-size:22px;line-height:1.1;margin-top:6px;white-space:nowrap}" +
+        "#rb-ex-final .side .ct{font-size:12px;letter-spacing:3px;color:#9fb0cc}" +
+        "#rb-ex-final .side .you{display:inline-block;margin-top:6px;padding:1px 8px;font-size:11px;letter-spacing:2px;background:#fff;color:#0a0f1a;transform:skewX(-10deg)}" +
+        "#rb-ex-final .score{position:absolute;left:0;right:0;top:80px;text-align:center;font-family:" + F + ";font-size:64px;letter-spacing:2px;text-shadow:0 4px 14px rgba(0,0,0,.6)}" +
+        "#rb-ex-final .score i{font-style:normal;color:#5d6880;font-size:40px;vertical-align:12px;margin:0 14px}" +
+        "#rb-ex-final .score .lo{color:#8892a8}" +
+        "#rb-ex-final .res{position:absolute;left:0;right:0;top:174px;text-align:center;font-size:15px;letter-spacing:4px;color:#ffd34d}" +
+        "#rb-ex-final .btns{position:absolute;left:0;right:0;bottom:30px;display:flex;justify-content:center;gap:18px}" +
+        "#rb-ex-final .btns button{font-family:" + F + ";font-size:18px;color:#0a0f1a;background:#fff;border:0;padding:10px 26px;cursor:pointer;transform:skewX(-10deg);box-shadow:0 6px 18px rgba(0,0,0,.45)}" +
+        "#rb-ex-final .btns button span{display:inline-block;transform:skewX(10deg)}" +
+        "#rb-ex-final .btns button.alt{background:rgba(255,255,255,.08);color:#fff;border:2px solid rgba(255,255,255,.45)}" +
+        "#rb-ex-final .btns button:hover{filter:brightness(1.1);transform:skewX(-10deg) translateY(-2px)}";
+    var st = document.createElement("style");
+    st.id = "rb-ex-css";
+    st.textContent = css;
+    document.head.appendChild(st);
+}
+function rbExBuildUi() {
+    if (RB_EX.ui) return RB_EX.ui;
+    rbExCss();
+    var el = document.createElement("div");
+    el.id = "rb-ex";
+    el.innerHTML = '<button class="rb-ex-arrow l" data-s="0" data-d="-1" title="Previous team"></button>' +
+                   '<button class="rb-ex-arrow r" data-s="0" data-d="1" title="Next team"></button>' +
+                   '<button class="rb-ex-arrow l" data-s="1" data-d="-1" title="Previous team"></button>' +
+                   '<button class="rb-ex-arrow r" data-s="1" data-d="1" title="Next team"></button>' +
+                   '<button class="rb-ex-chip" data-s="0"><span></span></button>' +
+                   '<button class="rb-ex-chip" data-s="1"><span></span></button>';
+    document.body.appendChild(el);
+    var bs = el.querySelectorAll("button");
+    for (var i = 0; i < bs.length; i++) {
+        bs[i].addEventListener("click", function (ev) {
+            ev.preventDefault(); ev.stopPropagation();
+            var s = +this.getAttribute("data-s");
+            if (this.classList.contains("rb-ex-arrow")) rbExPick(s, +this.getAttribute("data-d"));
+            else rbExSwap(s);
+        });
+        ["pointerdown", "pointerup", "mousedown", "mouseup", "touchstart", "touchend"].forEach(function (t) {
+            bs[i].addEventListener(t, function (ev) { ev.stopPropagation(); });
+        });
+    }
+    RB_EX.ui = el;
+    return el;
+}
+/* Place the overlay on the game canvas (the matchup room is 480 x 270). */
+function rbExPlace() {
+    var el = RB_EX.ui, cv = document.getElementById("canvas");
+    if (!el || !cv) return;
+    var r = cv.getBoundingClientRect(), k = r.width / 480, ky = r.height / 270;
+    var bs = el.querySelectorAll("button");
+    function put(b, x, y, w, h) {
+        b.style.left = (r.left + (x - w / 2) * k) + "px"; b.style.top = (r.top + (y - h / 2) * ky) + "px";
+        b.style.width = (w * k) + "px"; b.style.height = (h * ky) + "px";
+    }
+    var A = 16, ay = 172;                                     // arrows either side of the team names
+    put(bs[0], 14, ay, A, A); put(bs[1], 210, ay, A, A);
+    put(bs[2], 270, ay, A, A); put(bs[3], 466, ay, A, A);
+    for (var i = 0; i < 4; i++) bs[i].style.setProperty("--a", Math.max(3, 4 * k) + "px");
+    put(bs[4], 112, 42, 46, 15); put(bs[5], 362, 42, 46, 15);  // YOU / CPU above each player
+    bs[4].style.fontSize = bs[5].style.fontSize = Math.max(9, 9 * k) + "px";
+}
+function rbExUi() {
+    if (RB_EX.on && !RB_EX.raf) {
+        RB_EX.raf = true;
+        (function loop() {
+            var show = RB_EX.on && rbExRoom() === 21 && !RB_EX.done;
+            if (RB_EX.ui) RB_EX.ui.style.display = show ? "block" : "none";
+            if (show) rbExPlace();
+            requestAnimationFrame(loop);
+        })();
+    }
+    try { if (_2a1(100377)) _Jm(null, null, 100377)._Vm = "Exhibition"; } catch (err) {}
+    var el = rbExBuildUi();
+    var chips = el.querySelectorAll(".rb-ex-chip");
+    for (var i = 0; i < 2; i++) {
+        var you = i === RB_EX.you;
+        chips[i].classList.toggle("you", you);
+        chips[i].querySelector("span").textContent = you ? "YOU" : "CPU";
+        chips[i].title = you ? "You play as this team" : "Tap to play as this team";
+    }
+    rbExPlace();
+}
+
+/* ---------- Final whistle ---------- */
+function rbExScores() {
+    var c = (typeof RB_SB !== "undefined") ? RB_SB.ctrl : null;
+    if (!(c && c._fE1 && c._fE1.length >= 2)) {
+        c = null;
+        for (var o = 90; o <= 110 && !c; o++) {
+            try { var l = _Qm(o); for (var k in l) { if (l.hasOwnProperty(k) && l[k]._fE1 && l[k]._fE1.length >= 2) { c = l[k]; break; } } } catch (err) {}
+        }
+    }
+    return c ? [Math.round(+c._fE1[0] || 0), Math.round(+c._fE1[1] || 0)] : null;
+}
+function rbExFinish() {
+    if (RB_EX.done) return;
+    RB_EX.done = true;
+    rbExUi();
+    var sc = rbExScores() || [0, 0];
+    rbExCss();
+    var el = RB_EX.fin;
+    if (!el) {
+        el = RB_EX.fin = document.createElement("div");
+        el.id = "rb-ex-final";
+        document.body.appendChild(el);
+        ["pointerdown", "pointerup", "mousedown", "mouseup", "touchstart", "touchend", "click"].forEach(function (t) {
+            el.addEventListener(t, function (ev) { ev.stopPropagation(); });
+        });
+    }
+    var urls = (typeof RB_SB_LOGO_URLS !== "undefined") ? RB_SB_LOGO_URLS : {};
+    function side(i) {
+        var uid = RB_EX.teams[i], n = rbExTeamName(uid);
+        return '<div class="side ' + (i ? "b" : "a") + '">' + (urls[uid] ? '<img src="' + urls[uid] + '" alt="">' : "") +
+               '<div class="nm">' + (n.nick || n.city).toUpperCase() + '</div><div class="ct">' + n.city.toUpperCase() + "</div>" +
+               (i === RB_EX.you ? '<span class="you">YOU</span>' : "") + "</div>";
+    }
+    var w = sc[0] === sc[1] ? -1 : (sc[0] > sc[1] ? 0 : 1), res;
+    if (w < 0) res = "IT'S A TIE";
+    else res = (w === RB_EX.you ? "YOU WIN" : "YOU LOSE") + " · " + (rbExTeamName(RB_EX.teams[w]).nick || rbExTeamName(RB_EX.teams[w]).city).toUpperCase() + " WIN";
+    el.innerHTML = '<div class="st"><div class="card"><div class="in"><div class="kick">EXHIBITION · FINAL</div>' + side(0) + side(1) +
+        '<div class="score"><span class="' + (w === 1 ? "lo" : "") + '">' + sc[0] + '</span><i>-</i><span class="' + (w === 0 ? "lo" : "") + '">' + sc[1] + "</span></div>" +
+        '<div class="res">' + res + '</div><div class="btns"><button class="again"><span>PLAY AGAIN</span></button>' +
+        '<button class="alt menu"><span>MAIN MENU</span></button></div></div></div></div>';
+    el.querySelector(".again").addEventListener("click", rbExAgain);
+    el.querySelector(".menu").addEventListener("click", rbExQuit);
+    var fit = function () { var s = Math.min(window.innerWidth / 960, window.innerHeight / 540); var st = el.querySelector(".st"); if (st) st.style.transform = "scale(" + s + ")"; };
+    fit(); window.addEventListener("resize", fit);
+    el.style.display = "flex";
+    requestAnimationFrame(function () { el.classList.add("show"); });
+}
+/* Another game: reload straight back to the matchup screen with the same teams (a reload resets
+   the screen setup the game used during the match), where the teams can be changed again. */
+function rbExAgain() {
+    try { sessionStorage.setItem("rb_ex_again", JSON.stringify({ teams: RB_EX.teams, you: RB_EX.you })); } catch (err) {}
+    rbExQuit();
+}
+/* On load: was Play Again pressed? Then skip the menu and set up the same matchup. */
+function rbExResume() {
+    var a = null;
+    try { a = JSON.parse(sessionStorage.getItem("rb_ex_again") || "null"); sessionStorage.removeItem("rb_ex_again"); } catch (err) {}
+    if (!a || !a.teams || a.teams.length !== 2) return false;
+    RB_EX.teams = [a.teams[0] | 0, a.teams[1] | 0]; RB_EX.you = a.you ? 1 : 0;
+    if (!rbExStart()) rbMenuToast("Setting up your exhibition...");
+    return true;
+}
+
+/* Hooks into the game. */
+(function () {
+    if (typeof _ga3 === "function") {                   // every write to browser storage
+        var write = _ga3;
+        _ga3 = function () { return RB_EX.on ? true : write.apply(this, arguments); };
+    }
+    if (typeof _iY === "function") {                    // file deletes
+        var del = _iY;
+        _iY = function () { if (!RB_EX.on) return del.apply(this, arguments); };
+    }
+    if (typeof _jY === "function") {                    // which save file to load: none, in an exhibition
+        var saveName = _jY;
+        _jY = function () { return RB_EX.on ? "rb_exhibition_scratch.ini" : saveName.apply(this, arguments); };
+    }
+    if (typeof _nf1 === "function") {                   // who plays whom on the matchup screen
+        var matchup = _nf1;
+        _nf1 = function (dm, em) {
+            if (!RB_EX.on) return matchup.apply(this, arguments);
+            var g = _Jm(dm, em, 92);
+            g._My = [_4n(g._CC, RB_EX.teams[0]), _4n(g._CC, RB_EX.teams[1])];
+            g._of1 = RB_EX.you;
+            setTimeout(function () { try { rbExUi(); } catch (err) {} }, 0);
+        };
+    }
+    if (typeof _mz === "function") {                    // Play / Sim Game, and the final whistle
+        var play = _mz;
+        _mz = function (dm, em, mm) {
+            if (!RB_EX.on) return play.apply(this, arguments);
+            var g = _Jm(dm, em, 92), next = g._gH + (mm ? 1 : 0);
+            if (next === 4) { if (rbExRoom() === 21) { g._gH = 4; _in(17); } return; }   // kick-off, only from the matchup screen
+            if (next >= 5) { rbExFinish(); return; }                                    // final whistle
+            // no other season steps (draft, news, standings) in an exhibition
+        };
+    }
+    if (typeof _in === "function") {                    // room changes
+        var go = _in;
+        _in = function (room) {
+            if (RB_EX.on && room !== 17 && room !== 21) {
+                if (room === 24) { rbExFinish(); return; }
+                rbExQuit();
+                return;
+            }
+            return go.apply(this, arguments);
+        };
+    }
+})();
+
 /* ---------- Main menu ----------
    A sports-game style mode select over the game when it starts: slanted mode tiles on a blurred
    stadium (made from the game's own field and crowd art), with an info bar for the highlighted mode.
@@ -2138,8 +2469,8 @@ var RB_MENU_MODES = [
       icon: '<svg viewBox="0 0 100 100"><path d="M30 18h40v14c0 16-8 28-20 30-12-2-20-14-20-30z" fill="none" stroke="currentColor" stroke-width="5" stroke-linejoin="round"/>' +
             '<path d="M30 24H18c0 14 6 22 14 24M70 24h12c0 14-6 22-14 24" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"/>' +
             '<path d="M50 62v12M36 84h28M40 74h20v10H40z" fill="none" stroke="currentColor" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/></svg>' },
-    { id: "exhibition", kicker: "QUICK PLAY", title: "EXHIBITION", badge: "COMING NEXT", ready: false, c1: "#e1263c", c2: "#4a0610",
-      text: "Pick any two teams and jump straight into a single game.", icon: "" },
+    { id: "exhibition", kicker: "QUICK PLAY", title: "EXHIBITION", badge: "", ready: true, c1: "#e1263c", c2: "#4a0610",
+      text: "Pick any two teams and play one game. Nothing is saved to your Dynasty.", icon: "" },
     { id: "career", kicker: "PLAYER MODE", title: "CAREER", badge: "COMING SOON", ready: false, c1: "#e9a40c", c2: "#4d3204",
       text: "Take one player from rookie to legend, one game at a time.",
       icon: '<svg viewBox="0 0 100 100"><path d="M36 16l-20 12 8 16 8-4v44h36V40l8 4 8-16-20-12c-2 6-8 10-14 10s-12-4-14-10z" fill="none" stroke="currentColor" stroke-width="5" stroke-linejoin="round"/>' +
@@ -2236,7 +2567,8 @@ function rbMenuSelect(i) {
     info.querySelector("em").textContent = m.ready ? "⏎  PLAY" : m.badge;
 }
 function rbMenuToast(msg) {
-    var t = RB_MENU.el.querySelector(".rb-toast");
+    var t = RB_MENU.el && RB_MENU.el.querySelector(".rb-toast");
+    if (!t) return;
     t.textContent = msg; t.classList.add("on");
     clearTimeout(RB_MENU.toastT);
     RB_MENU.toastT = setTimeout(function () { t.classList.remove("on"); }, 1800);
@@ -2248,6 +2580,10 @@ function rbMenuChoose(i) {
         var tile = RB_MENU.el.querySelectorAll(".rb-tile")[i];
         tile.classList.remove("rb-shake"); void tile.offsetWidth; tile.classList.add("rb-shake");
         rbMenuToast(m.title.charAt(0) + m.title.slice(1).toLowerCase() + (m.badge === "COMING NEXT" ? " is coming next!" : " is coming soon!"));
+        return;
+    }
+    if (m.id === "exhibition") {                             // Exhibition: set up the matchup screen (it hides the menu)
+        if (!rbExStart()) rbMenuToast("Setting up your exhibition...");
         return;
     }
     rbMenuHide();                                            // Dynasty: the game's own season mode carries on
@@ -2278,6 +2614,7 @@ function rbMenuShow() {
             el.id = "rb-menu";
             // Exhibition tile: a random matchup of two team logos
             var a = Math.floor(Math.random() * 32), b = (a + 1 + Math.floor(Math.random() * 31)) % 32, urls = (typeof RB_SB_LOGO_URLS !== "undefined") ? RB_SB_LOGO_URLS : {};
+            RB_EX.teams = [a, b]; RB_EX.you = 0;                 // the matchup on the tile is the one Exhibition starts with
             var tiles = "";
             for (var i = 0; i < RB_MENU_MODES.length; i++) {
                 var m = RB_MENU_MODES[i], art = m.icon;
@@ -2313,6 +2650,7 @@ function rbMenuShow() {
         rbMenuFit();
         RB_MENU.shown = true;
         requestAnimationFrame(function () { el.classList.add("show"); });
+        if (rbExResume()) rbMenuSelect(1);
     } catch (err) {
         console.log("[RB mod] menu error: " + err);
     }
