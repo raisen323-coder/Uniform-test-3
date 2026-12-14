@@ -330,15 +330,19 @@
     }
 
     /* how far a pass goes (the engine's own flight: speed x0.986 and lift -0.08 a step; a bullet is 1.2x faster and half the arc) */
-    function flight(mt, au, bullet) {
+    /* endAu: the height it should be at when it gets there. A receiver can only catch it at 30 or lower,
+       so passes are aimed to arrive about chest high (on its way down) rather than at his feet */
+    var CHEST = 18;
+    function flight(mt, au, bullet, endAu) {
         if (bullet) mt *= 1.2;
+        endAu = endAu || 1;
         var ot = mt * 0.35 * (bullet ? 0.5 : 1), d = 0, n = 0; au = Math.max(+au || 1, 1.01);
-        while (au > 1 && n < 400) { mt *= 0.986; ot -= 0.08; d += mt; au += ot; n++; }
+        while ((ot > 0 || au > endAu) && au > 1 && n < 400) { mt *= 0.986; ot -= 0.08; d += mt; au += ot; n++; }
         return { d: d, n: n };
     }
-    function powerFor(D, nt, au, bullet) {
+    function powerFor(D, nt, au, bullet, endAu) {
         var lo = 20, hi = 100;
-        for (var i = 0; i < 16; i++) { var mid = (lo + hi) / 2; if (flight(mid * nt, au, bullet).d < D) lo = mid; else hi = mid; }
+        for (var i = 0; i < 16; i++) { var mid = (lo + hi) / 2; if (flight(mid * nt, au, bullet, endAu).d < D) lo = mid; else hi = mid; }
         return (lo + hi) / 2;
     }
     function velOf(p) { return E.vel[p.id] || { x: 0, y: 0 }; }
@@ -352,11 +356,11 @@
         for (var i = 0; i < 4; i++) {
             var D = hyp(tx - B.x, ty - B.y);
             bullet = D < 330;                                        // firm and flat underneath, a touch pass deep
-            T = flight(powerFor(D, nt, B._au1, bullet) * nt, B._au1, bullet).n + 3;
+            T = flight(powerFor(D, nt, B._au1, bullet, CHEST) * nt, B._au1, bullet, CHEST).n + 3;
             tx = r.x + v.x * T; ty = r.y + v.y * T;
         }
         ty = clamp(ty, TOP + 10, BOT - 10);
-        var maxD = flight(100 * nt, B._au1, false).d;
+        var maxD = flight(100 * nt, B._au1, false, CHEST).d;
         if (hyp(tx - B.x, ty - B.y) > maxD * 0.96) return { x: tx, y: ty, open: -999, deep: (tx - los()) * dir() / YD, T: T, bullet: false, r: r };
         var D2 = hyp(tx - B.x, ty - B.y);
         // separation when the ball gets there: each defender closes at about the receiver's own speed after a beat to react
@@ -401,11 +405,21 @@
         var D = hyp(x - B.x, y - B.y);
         setAim(x, y, powerFor(D, Q._nt1 || 0.1, B._au1, false) * 0.85);
     }
-    function aimAt(o) {                                            // set the throw, let go a moment later
+    /* a real QB isn't a laser: the miss grows with distance, pressure and a lower rating, and shrinks on harder difficulty */
+    function gauss() { return (Math.random() + Math.random() + Math.random() + Math.random() - 2) * 1.73; }
+    function aimMiss(o) {
+        var B = ball(), q = E.qb || {}, skl = q.skl || 5, pr = pressure().p;
+        var dif = clamp(+(E.g && E.g._3Q) || 2, 0, 4), D = hyp(o.x - B.x, o.y - B.y);
+        var sd = (3 + (10 - skl) * 1.1 + pr * 9) * (0.55 + D / 700) * (1.25 - dif * 0.12);
+        var ux = (o.x - B.x) / (D || 1), uy = (o.y - B.y) / (D || 1), side = gauss() * sd, along = gauss() * sd * 0.7;
+        return { x: o.x - uy * side + ux * along, y: o.y + ux * side + uy * along, bullet: o.bullet, r: o.r, open: o.open, deep: o.deep, T: o.T };
+    }
+    function aimAt(o, exact) {                                     // set the throw, let go a moment later
         var B = ball(), Q = qb(), nt = Q && Q._nt1 || 0.1;
+        if (!exact && o.r) o = aimMiss(o);
         var D = hyp(o.x - B.x, o.y - B.y) || 1;
         B._kt1 = !!o.bullet;
-        setAim(o.x, o.y, powerFor(D, nt, B._au1, !!o.bullet));
+        setAim(o.x, o.y, powerFor(D, nt, B._au1, !!o.bullet, CHEST));
         E.qb.mode = "release"; E.qb.relT = now(); E.qb.target = o; E.qb.reaimed = false;
     }
     function throwAway() {
