@@ -146,6 +146,7 @@
     function engStart(c) {
         var g = _Jm(c, c, 92);
         E.c = c; E.g = g; E.userDir = c._uW; c._uW = -c._uW;      // the engine sets plays up for the team going this way
+        E.lastRead = null;
         var offI = c._Mo ? 1 : 0;
         E.offI = offI; E.defI = offI ? 0 : 1;
         E.offUid = teamUid(c, offI); E.defUid = teamUid(c, E.defI);
@@ -332,8 +333,20 @@
         var target = E.off.run && s.RB ? s.RB : B;
         A.wx = target.x; A.wy = target.y; A.sx = 240; A.sy = 135; A.down = true; A.press = 2;
         E.phase = "live"; E.snapT = now();
-        E.qb = { mode: E.off.run ? "handoff" : "drop", lastEval: 0, dropT: E.off.intent === "quick" ? 0.45 : (E.off.intent === "deep" ? 1.0 : 0.75), skl: qs,
-                 recog: 0.2 + (10 - qs) * 0.06, foolDone: false };
+        E.qb = { mode: E.off.run ? "handoff" : "drop", lastEval: 0, skl: qs, recog: 0.22 + (10 - qs) * 0.05, postDone: false };
+        E.lastRead = null;                                            // a run: nothing to show after it
+        if (!E.off.run) {
+            // the pre-snap read: the shell he sees, the box, press or off. A disguise shows him the wrong picture.
+            var pc = preCov(E.read), dnS = +c._Oo, tgS = +c._ky;
+            var quick = E.read.blitz || (E.read.press && E.read.hi <= 1 && tgS <= 7) || tgS <= 3 || E.off.intent === "quick" && tgS <= 6;
+            if (dnS >= 3 && tgS >= 8 && !E.read.blitz) quick = false;                   // 3rd and long: he has to get past the sticks
+            var plan = makePlan(pc, E.read.blitz, quick), first = plan.info[0];
+            E.qb.plan = plan; E.qb.pre = pc;
+            E.qb.dropT = quick ? 0.3 + (10 - qs) * 0.012 : (first && first.I.kind === "deep" ? 0.95 : (first && first.I.kind === "short" ? 0.5 : 0.72));
+            // will he see through a disguise once the ball is snapped?
+            E.qb.sees = !E.fooled || chance(0.25 + qs * 0.065);
+            E.lastRead = { qb: nameOf(s.QB), saw: COVN[pc], quick: quick, first: first ? nameOf(first.r) + " (" + first.I.name + ")" : "", hot: false, fooled: false, seen: false };
+        }
         if (E.audible) uiBanner(E.audible, "", 1);
         E.snaps = (E.snaps || 0) + 1;
         if (E.snaps <= 3) {
@@ -344,6 +357,89 @@
         say("snap: " + (E.off.run ? "run" : "pass " + E.off.intent) + " vs " + E.call.play + "/" + E.call.dis + (E.fooled ? " (fooled)" : ""));
     }
 
+    /* ======================================================================
+       The QB's read: where each route is going, what the coverage is
+       ====================================================================== */
+    function routeOf(r) {                                          // the route the engine gave him, in field spots
+        try {
+            var P = r._Zs1;
+            if (P === undefined || P === null || +P < 0 || !_Ys1(P)) return null;
+            var n = _Lz1(P); if (!n) return null;
+            var ox = isFinite(+r._4z1) && +r._4z1 ? +r._4z1 : r.x, oy = isFinite(+r._5z1) && +r._5z1 ? +r._5z1 : r.y, flip = oy > 300, pts = [];
+            for (var j = 0; j < n; j++) pts.push({ x: ox + _Iz1(P, j), y: flip ? oy - _Kz1(P, j) : oy + _Kz1(P, j) });
+            return pts;
+        } catch (x) { return null; }
+    }
+    /* what kind of route it is: how deep the break is and where he goes after it (he keeps running that way) */
+    function routeInfo(r) {
+        var P = routeOf(r), rr = role(r);
+        var I = { kind: "short", vert: false, inside: false, outside: false, back: false, depth: 0, name: rr === 2 ? "checkdown" : "route" };
+        if (!P || P.length < 2) return I;
+        var a = P[P.length - 2], b = P[P.length - 1], dx = (b.x - a.x) * dir(), dy = b.y - a.y, dmax = 0;
+        P.forEach(function (p) { dmax = Math.max(dmax, (p.x - los()) * dir() / YD); });
+        I.depth = dmax;
+        if (dx > Math.abs(dy) * 1.5) { I.vert = true; I.kind = "deep"; }
+        else if (dx < -Math.abs(dy) * 0.5) { I.back = true; I.kind = dmax >= 9 ? "mid" : "short"; }
+        else { I.kind = dmax >= 9 ? "mid" : "short"; if ((CY - b.y) * dy > 0) I.inside = true; else I.outside = true; }
+        if (rr === 2) I.name = I.vert ? "wheel" : "swing";
+        else if (I.vert) I.name = rr === 3 ? "seam" : (Math.abs(b.y - CY) > 100 ? "go" : "post");
+        else if (I.back) I.name = I.kind === "mid" ? "comeback" : "curl";
+        else if (I.inside) I.name = I.kind === "mid" ? "dig" : (dmax <= 4 ? "slant" : "in");
+        else I.name = I.kind === "mid" ? "out" : (dmax <= 2 ? "flat" : "quick out");
+        return I;
+    }
+    var COVN = { C0: "COVER 0", C1: "COVER 1", C2: "COVER 2", C3: "COVER 3", C4: "QUARTERS", M2: "2-MAN" };
+    /* before the snap: the shell, the box and the corners' alignment */
+    function preCov(L) { return L.hi >= 2 ? "C2" : (L.hi === 1 ? (L.press ? "C1" : "C3") : "C0"); }
+    /* after the snap: who's coming, who's bailing deep, are the corners carrying their men */
+    function postRead() {
+        var Q = qb(), rush = 0, deep = 0, man = 0, cbs = 0;
+        var tgt = of().filter(function (p) { var r = role(p); return r === 3 || r === 4; });
+        df().forEach(function (p) {
+            var d = depth(p), v = velOf(p), vx = v.x * dir();
+            var tq = Q ? ((Q.x - p.x) * v.x + (Q.y - p.y) * v.y) / (hyp(Q.x - p.x, Q.y - p.y) || 1) : 0;
+            if (role(p) === 6 ? (tq > 0.4 || d < 1) : (d < 1.2 || (d < 4 && tq > 1.4))) rush++;
+            if ((d > 10 && vx > -0.8) || (d > 6 && vx > 1.6)) deep++;      // a safety rotating down isn't deep help
+            if (role(p) === 8) {
+                cbs++;
+                var w = null, wd = 1e9; tgt.forEach(function (o) { var k = hyp(o.x - p.x, o.y - p.y); if (k < wd) { wd = k; w = o; } });
+                if (w && wd < 60) { var vw = velOf(w); if (hyp(vw.x - v.x, vw.y - v.y) < 1.8) man++; }
+            }
+        });
+        var isMan = cbs > 0 && man >= Math.min(2, cbs);
+        var cov = deep >= 4 ? "C4" : deep === 3 ? "C3" : deep === 2 ? (isMan ? "M2" : "C2") : deep === 1 ? (isMan ? "C1" : "C3") : "C0";
+        return { cov: cov, blitz: rush >= 5, rush: rush, man: isMan };
+    }
+    /* how well his route beats that coverage, in this down and distance */
+    function routeValue(r, I, cov, blitz, quick) {
+        var k = I.kind, v = 0, out = I.outside, ins = I.inside;
+        switch (cov) {
+            case "C2": v += k === "mid" && (out || I.back) ? 2.5 : 0; v += I.vert && I.name !== "go" ? 2 : 0; v += k === "mid" && ins ? 1.2 : 0; v += k === "short" && out ? -1 : 0; break;   // the hole by the sideline, the seam between the safeties
+            case "C3": v += k === "short" ? 1.6 : 0; v += k === "mid" && (ins || I.back) ? 2 : 0; v += k === "mid" && out ? 1 : 0; v += I.vert ? -1.5 : 0; break;                           // flats, curls and seams under three deep
+            case "C4": v += k === "short" ? 2 : 0; v += k === "mid" && ins ? 1 : 0; v += I.vert ? -2 : 0; break;                                                                           // four deep: take what's underneath
+            case "C1": v += ins && k !== "deep" ? 1.8 : 0; v += k === "short" && ins ? 1 : 0; break;                                                                                         // man, one high: crossers and slants
+            case "M2": v += ins ? 1.8 : 0; v += k === "mid" ? 1 : 0; v += I.vert ? -0.5 : 0; break;
+            case "C0": v += k === "short" ? 3 : 0; v += ins ? 1 : 0; v += I.vert ? -1 : 0; break;                                                                                          // nobody deep: hit it fast
+        }
+        if (cov === "C1" || cov === "M2" || cov === "C0") {           // man: go where he's the better player
+            var dfn = null, dd = 1e9; df().forEach(function (p) { var k2 = hyp(p.x - r.x, p.y - r.y); if (role(p) >= 7 && k2 < dd) { dd = k2; dfn = p; } });
+            var mis = (r.rbE ? rating(r.rbE) : 5) - (dfn && dfn.rbE ? rating(dfn.rbE) : 5);
+            v += mis * 0.45;
+            if (I.vert && mis >= 2 && cov !== "C0") v += 2;         // a burner on a slower corner: take the shot
+        }
+        if (blitz || quick) v += k === "short" ? 2.2 : (I.vert ? -2.5 : -0.5);
+        var dn = +E.c._Oo, tg = +E.c._ky;
+        if (dn >= 3) v += I.depth + (I.vert ? 6 : 1) >= tg ? 1.8 : -1.6;       // third down: past the sticks
+        if (role(r) === 2) v -= blitz ? 0.3 : 1.4;                    // the back is the outlet
+        return v;
+    }
+    /* the plan for this pass: quick game or not, and the order he'll look */
+    function makePlan(cov, blitz, quick) {
+        var R = of().filter(eligible).map(function (r) { var I = routeInfo(r); return { r: r, I: I, v: routeValue(r, I, cov, blitz, quick) }; });
+        R.sort(function (a, b) { return b.v - a.v; });
+        return { cov: cov, blitz: blitz, quick: quick, order: R.map(function (o) { return o.r.id; }), info: R };
+    }
+    function nameOf(p) { return p && p.rbE ? String(p.rbE[1] || "").charAt(0) + "." + p.rbE[2] : "his man"; }
     /* how far a pass goes (the engine's own flight: speed x0.986 and lift -0.08 a step; a bullet is 1.2x faster and half the arc) */
     /* endAu: the height it should be at when it gets there. A receiver can only catch it at 30 or lower,
        so passes are aimed to arrive about chest high (on its way down) rather than at his feet */
@@ -460,14 +556,37 @@
         if (st === 0) { A.down = true; A.sx = 240; A.sy = 135; return; }          // finger down where the touch started
         if (st === 1) { setAim(Q.x + dir() * 200, Q.y, 30); return; }              // ...then out of the dead zone: the snap
         if (st !== 2) return;
+        var plan = q.plan;
+        // after the snap: confirm the coverage, spot the blitz, change the plan if it's not what he expected
+        if (!q.postDone && t >= q.recog && plan) {
+            q.postDone = true;
+            var pr0 = postRead(), lr = E.lastRead || {};
+            if (q.sees) {
+                if (pr0.cov !== plan.cov || pr0.blitz !== plan.blitz) {
+                    var hot = pr0.blitz && !plan.quick;
+                    q.plan = plan = makePlan(pr0.cov, pr0.blitz, plan.quick || pr0.blitz);
+                    if (hot) { q.dropT = Math.min(q.dropT, t + 0.04); lr.hot = true; say("hot: blitz"); }
+                    var f = plan.info[0]; if (f) lr.first = nameOf(f.r) + " (" + f.I.name + ")";
+                }
+                lr.saw = COVN[pr0.cov] + (pr0.blitz ? " BLITZ" : ""); lr.seen = E.fooled;
+            } else { lr.fooled = true; q.trust = true; }             // he believed the disguise: he'll throw it where he expected it to be open
+            lr.quick = plan.quick; q.readIdx = 0;
+            say("read " + lr.saw + (lr.quick ? " quick" : "") + " first " + lr.first);
+        }
         var R = of().filter(eligible).map(passTo);
         if (!R.length) { eyesOn(Q.x + dir() * 200, Q.y); return; }
-        var want = E.off.intent === "deep" ? 15 : (E.off.intent === "quick" ? 4 : 9);
-        R.sort(function (a, b) { return Math.abs(a.deep - want) - Math.abs(b.deep - want); });
-        var tr = t - q.dropT, cur = R[Math.min(R.length - 1, Math.max(0, Math.floor(Math.max(0, tr) / (0.5 - q.skl * 0.02))))];
-        // his eyes: a good QB looks the safety off first, then comes back to his man
+        if (plan) {                                                   // his progression, in the order he planned
+            var pos = {}; plan.order.forEach(function (id, i) { pos[id] = i; });
+            R.sort(function (a, b) { return (pos[a.r.id] === undefined ? 99 : pos[a.r.id]) - (pos[b.r.id] === undefined ? 99 : pos[b.r.id]); });
+        } else {
+            var want = E.off.intent === "deep" ? 15 : (E.off.intent === "quick" ? 4 : 9);
+            R.sort(function (a, b) { return Math.abs(a.deep - want) - Math.abs(b.deep - want); });
+        }
+        var step = plan && plan.quick ? 0.32 - q.skl * 0.01 : 0.5 - q.skl * 0.02;
+        var tr = t - q.dropT, cur = R[Math.min(R.length - 1, Math.max(0, Math.floor(Math.max(0, tr) / step)))];
+        // his eyes: a good QB looks the safety off first, then comes back to his first read
         if (t < q.dropT) {
-            if (q.skl >= 7 && R.length > 1) { var decoy = R[R.length - 1]; eyesOn(decoy.x, decoy.y); }
+            if (q.skl >= 7 && R.length > 1 && !(plan && plan.quick)) { var decoy = R[R.length - 1]; eyesOn(decoy.x, decoy.y); }
             else eyesOn(R[0].x, R[0].y);
             return;
         }
@@ -475,11 +594,13 @@
         if (now() - q.lastEval < 80) return;
         q.lastEval = now();
         var pr = pressure();
-        // a disguise can fool a QB on his first look (good ones see through it)
-        if (E.fooled && tr < q.recog && !q.foolDone) { q.foolDone = true; if (chance(0.45 - q.skl * 0.04) && R[0].open > -40) { aimAt(R[0]); say("fooled throw"); return; } }
         var thr = 26 + q.skl * 0.8 - pr.p * 18 - Math.min(18, tr * 7);     // how open is open enough: shrinks as the play ages or the rush gets home
-        var readN = Math.min(R.length, 1 + Math.floor(Math.max(0, tr) / (0.5 - q.skl * 0.02)));
-        for (var i = 0; i < readN; i++) if (R[i].open > thr) { aimAt(R[i]); say("throw " + role(R[i].r) + " open " + Math.round(R[i].open)); return; }
+        if (plan && plan.quick) thr -= 8;                             // quick game: ball out on rhythm
+        var readN = Math.min(R.length, 1 + Math.floor(Math.max(0, tr) / step));
+        for (var i = 0; i < readN; i++) {
+            var th = thr - (i === 0 && q.skl >= 7 ? 6 : 0) - (i === 0 && q.trust ? 22 : 0);   // a good QB throws his first read with anticipation; a fooled one trusts what he saw
+            if (R[i].open > th) { aimAt(R[i]); say("throw read " + (i + 1) + " (" + role(R[i].r) + ") open " + Math.round(R[i].open)); return; }
+        }
         var best = R.slice().sort(function (a, b) { return b.open - a.open; })[0];
         // nothing there: check it down once he's been through his reads
         if (readN >= R.length && tr > 1.2 && best.open > 2) { aimAt(best); say("checkdown open " + Math.round(best.open)); return; }
@@ -780,7 +901,11 @@
             "#rb-def .seg button.on{background:#fff;color:#0a0f1a}" +
             "#rb-def .go{position:absolute;right:20px;bottom:18px;width:180px;height:74px;font-family:" + F + ";font-size:24px;color:#0a0f1a;background:#fff;border:0;cursor:pointer;transform:skewX(-10deg);box-shadow:0 6px 18px rgba(0,0,0,.45)}" +
             "#rb-def .go i{display:inline-block;font-style:normal;transform:skewX(10deg)}#rb-def .go small{display:block;font-family:" + C + ";font-size:11px;letter-spacing:2px;color:#556}" +
-            "#rb-def .go:hover{filter:brightness(1.08)}";
+            "#rb-def .go:hover{filter:brightness(1.08)}" +
+            "#rb-def .lr{position:absolute;left:0;top:-30px;height:24px;max-width:100%;display:flex;align-items:center;gap:6px;padding:0 12px;font-size:12px;letter-spacing:1.5px;color:#c9d3e6;" +
+            "background:rgba(6,10,20,.9);border:1px solid rgba(255,255,255,.14);white-space:nowrap;overflow:hidden}" +
+            "#rb-def .lr em{font-style:normal;font-size:10px;letter-spacing:2px;padding:1px 6px;background:#1f5bff;color:#fff}#rb-def .lr b{font-weight:normal;color:#fff}" +
+            "#rb-def .lr i{font-style:normal}#rb-def .lr i.y{color:#7dff9b}#rb-def .lr i.n{color:#ff8a8a}";
         var st = document.createElement("style"); st.id = "rb-def-css"; st.textContent = s; document.head.appendChild(st);
     }
     function ui() {
@@ -825,6 +950,11 @@
         var dd = ordinal(E.down) + " & " + (E.spot + E.togo >= 50 ? "GOAL" : E.togo);
         h += '<div class="hd"><div class="tag"><i>DEFENSE</i></div><b>' + dd + '</b><span>' + spotText(E.spot) + " · " + E.offName.toUpperCase() + " BALL</span>" +
              '<button class="sim" data-k="sim">SIM REST OF DRIVE</button></div>';
+        var lr = E.lastRead;
+        if (lr && lr.saw) {
+            h += '<div class="lr"><em>LAST PLAY</em> ' + lr.qb.toUpperCase() + " READ <b>" + lr.saw + "</b>" + (lr.hot ? " · <b>HOT ROUTE</b>" : (lr.quick ? " · QUICK GAME" : "")) +
+                 (lr.first ? " · FIRST LOOK " + lr.first.toUpperCase() : "") + (lr.fooled ? ' · <i class="y">YOUR DISGUISE FOOLED HIM</i>' : (lr.seen ? ' · <i class="n">HE SAW THROUGH THE DISGUISE</i>' : "")) + "</div>";
+        }
         h += '<div class="grid">';
         DPLAYS.forEach(function (p, i) {
             h += '<div class="card' + (call.play === p.k ? " on" : "") + '" data-k="play" data-v="' + p.k + '"><em class="' + p.t + '">' + p.t + "</em><b>" + (i + 1) + ". " + p.n + "</b><small>" + p.d + "</small></div>";
@@ -926,6 +1056,7 @@
     if (typeof osS1 === "function") W._sS1 = function (dm, em) { if (E.on && dm && dm._K71) return; return osS1(dm, em); };   // their QB/handoff circles
     if (typeof obL1 === "function") W._bL1 = function (dm, em) { if (E.on) return; return obL1(dm, em); };
     if (typeof oxK1 === "function") W._xK1 = function (dm, em) { if (E.on) return; return oxK1(dm, em); };
+    E._route = function () { return of().filter(eligible).map(function (r) { var P = routeOf(r); return { role: role(r), at: [Math.round(r.x), Math.round(r.y)], o: [r._4z1, r._5z1], Zs: r._Zs1, J: r._Jz1, pts: P && P.map(function (p) { return [Math.round((p.x - los()) * dir() / YD), Math.round(p.y)]; }) }; }); };
     E._dbg = function () { try { return { R: of().filter(eligible).map(function (r) { var o = passTo(r); return { role: role(r), open: Math.round(o.open), deep: Math.round(o.deep), T: +o.T.toFixed(2), bullet: o.bullet, x: Math.round(o.x), y: Math.round(o.y), rx: Math.round(r.x), ry: Math.round(r.y) }; }), pr: pressure(), dir: dir(), los: los() }; } catch (x) { return { err: String(x) }; } };
     console.log("[RB mod] playable defense (engine) ready");
 })();
