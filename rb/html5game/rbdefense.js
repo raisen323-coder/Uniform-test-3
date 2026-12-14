@@ -60,6 +60,19 @@
     /* ======================================================================
        Rosters, skin tones
        ====================================================================== */
+    /* the CPU's players as real records (the engine otherwise hands its offense your roster), made once and reused */
+    var CPU_P = {};
+    function cpuPlayer(uid, e) {
+        if (!e || !e[2] || typeof rbMakePlayer !== "function") return -4;          // a filler spot (the roster ran out): no name
+        if (e[9] !== undefined && e[9] !== null && +e[9] > 0) return e[9];          // already a record (your own team's roster)
+        var key = uid + ":" + e[0] + ":" + e[1] + " " + e[2];
+        if (CPU_P[key] > 0) { try { _yn(CPU_P[key], "condition", 100); } catch (x) { } return CPU_P[key]; }   // fresh every play: no injury carry-over
+        try { var g = E.g, m = rbMakePlayer(g, g, e, uid); _yn(m, "condition", 100); CPU_P[key] = m; return m; } catch (x) { return -4; }
+    }
+    function labelFor(p, e) {
+        var pos = ""; try { pos = String(_Yy(p, p, e[0])); } catch (x) { pos = ["", "QB", "RB", "TE", "WR", "OL"][e[0]] || ""; }
+        return String(e[1] || "").charAt(0) + "." + e[2] + " [" + pos + "]";
+    }
     function teamUid(c, i) { try { return _5n(c._My[i], "uid"); } catch (x) { return -1; } }
     function teamName(c, i) { try { return String(_5n(c._My[i], "name")); } catch (x) { return "CPU"; } }
     function rosterFor(uid, g) {
@@ -187,7 +200,9 @@
         var wrE = pickPos(E.offR, 4, 3), olE = pickPos(E.offR, 5, 6), wi = 0, oi = 0;
         O.forEach(function (p) {
             var r = role(p), e = r === 1 ? qbE : r === 2 ? rbE : r === 3 ? teE : r === 4 ? wrE[wi++ % 3] : olE[oi++ % 6];
-            p._4q = -4; p._2y1 = ""; p.rbE = e; p.rbStar = r <= 4 && rating(e) >= 9;
+            var m = cpuPlayer(E.offUid, e);                        // the CPU's real player: his name, his ratings
+            p._4q = m; p.rbE = e; p.rbStar = r <= 4 && rating(e) >= 9;
+            p._2y1 = m > 0 ? labelFor(p, e) : ""; p._iv1 = m > 0 ? String(e[1] || "").charAt(0) + "." + e[2] : "";
             setSkin(p, e);
             if (r === 1) p._nt1 = 0.085 + e[3] * 0.0038;
         });
@@ -903,6 +918,9 @@
         g._so = true;
         try { return oqY(dm, em, mm); } finally { g._so = so; say("play over: code " + mm); }
     };
+    /* the CPU's catches and touchdowns aren't yours: no achievements during its drives */
+    var o__B = W.__B;
+    if (typeof o__B === "function") W.__B = function (dm, em, id) { if (E.on && E.c && E.c._Mo != E.c._No) return; return o__B(dm, em, id); };
     /* while the CPU has the ball: no route lines (that would give its play away) and no QB stat box */
     var obL1 = W._bL1, oxK1 = W._xK1, osS1 = W._sS1;
     if (typeof osS1 === "function") W._sS1 = function (dm, em) { if (E.on && dm && dm._K71) return; return osS1(dm, em); };   // their QB/handoff circles
