@@ -317,8 +317,8 @@
         var target = E.off.run && s.RB ? s.RB : B;
         A.wx = target.x; A.wy = target.y; A.sx = 240; A.sy = 135; A.down = true; A.press = 2;
         E.phase = "live"; E.snapT = now();
-        E.qb = { mode: E.off.run ? "handoff" : "drop", lastEval: 0, dropT: E.off.intent === "quick" ? 0.4 : (E.off.intent === "deep" ? 0.95 : 0.7), skl: qs,
-                 recog: 0.25 + (10 - qs) * 0.07 };
+        E.qb = { mode: E.off.run ? "handoff" : "drop", lastEval: 0, dropT: E.off.intent === "quick" ? 0.45 : (E.off.intent === "deep" ? 1.0 : 0.75), skl: qs,
+                 recog: 0.2 + (10 - qs) * 0.06, foolDone: false };
         if (E.audible) uiBanner(E.audible, "", 1);
         E.snaps = (E.snaps || 0) + 1;
         if (E.snaps <= 3) {
@@ -329,45 +329,58 @@
         say("snap: " + (E.off.run ? "run" : "pass " + E.off.intent) + " vs " + E.call.play + "/" + E.call.dis + (E.fooled ? " (fooled)" : ""));
     }
 
-    /* how far a pass goes with this much power (the engine's own flight: x0.986 speed, -0.08 lift a step) */
-    function flight(mt, au) {
-        var ot = mt * 0.35, d = 0, n = 0; au = Math.max(+au || 1, 1.01);
+    /* how far a pass goes (the engine's own flight: speed x0.986 and lift -0.08 a step; a bullet is 1.2x faster and half the arc) */
+    function flight(mt, au, bullet) {
+        if (bullet) mt *= 1.2;
+        var ot = mt * 0.35 * (bullet ? 0.5 : 1), d = 0, n = 0; au = Math.max(+au || 1, 1.01);
         while (au > 1 && n < 400) { mt *= 0.986; ot -= 0.08; d += mt; au += ot; n++; }
         return { d: d, n: n };
     }
-    function powerFor(D, nt, au) {
+    function powerFor(D, nt, au, bullet) {
         var lo = 20, hi = 100;
-        for (var i = 0; i < 16; i++) { var mid = (lo + hi) / 2; if (flight(mid * nt, au).d < D) lo = mid; else hi = mid; }
+        for (var i = 0; i < 16; i++) { var mid = (lo + hi) / 2; if (flight(mid * nt, au, bullet).d < D) lo = mid; else hi = mid; }
         return (lo + hi) / 2;
     }
     function velOf(p) { return E.vel[p.id] || { x: 0, y: 0 }; }
     function eligible(p) { var r = role(p); return (r === 2 || r === 3 || r === 4) && +p._wu1 !== 4 && p.y > TOP - 10 && p.y < BOT + 10; }
+    /* the engine turns a "throw" backwards into a QB run, so only aim forward of square */
+    function forwardOk(dx, dy) { var a = Math.atan2(dy, dx) * 180 / Math.PI; return dir() > 0 ? Math.abs(a) < 95 : Math.abs(a) > 85; }
     /* where to throw to reach this receiver, and how open he'll be when it gets there (units; > 0 = open) */
     function passTo(r) {
         var B = ball(), Q = qb(), nt = Q && Q._nt1 || 0.1, v = velOf(r);
-        var tx = r.x, ty = r.y, T = 0.6, Us = 60;
-        for (var i = 0; i < 3; i++) {
+        var tx = r.x, ty = r.y, T = 36, bullet = false;             // T: frames until it gets there
+        for (var i = 0; i < 4; i++) {
             var D = hyp(tx - B.x, ty - B.y);
-            Us = powerFor(D, nt, B._au1);
-            T = flight(Us * nt, B._au1).n / 60;
+            bullet = D < 330;                                        // firm and flat underneath, a touch pass deep
+            T = flight(powerFor(D, nt, B._au1, bullet) * nt, B._au1, bullet).n + 3;
             tx = r.x + v.x * T; ty = r.y + v.y * T;
         }
-        var maxD = flight(100 * nt, B._au1).d;
+        ty = clamp(ty, TOP + 10, BOT - 10);
+        var maxD = flight(100 * nt, B._au1, false).d;
+        if (hyp(tx - B.x, ty - B.y) > maxD * 0.96) return { x: tx, y: ty, open: -999, deep: (tx - los()) * dir() / YD, T: T, bullet: false, r: r };
         var D2 = hyp(tx - B.x, ty - B.y);
-        var o = 999, lane = 0;
+        // separation when the ball gets there: each defender closes at about the receiver's own speed after a beat to react
+        var vR = hyp(v.x, v.y), o = 999, lane = 0, near = 0;
         df().forEach(function (p) {
             if (+p._wu1 === 4) return;
-            var sep = hyp(p.x - tx, p.y - ty) - 170 * Math.max(0, T - 0.3) * 0.85 - 8;
+            var vp = velOf(p), vD = clamp(Math.max(hyp(vp.x, vp.y), vR) * 0.95, 1.8, 4.8);
+            var dd = hyp(p.x - tx, p.y - ty);
+            var sep = dd - vD * Math.max(0, T - 12) - 12;
             if (sep < o) o = sep;
+            if (dd < 70) near++;
+            // a ball that's still low near a defender gets tipped: matters for bullets and at the line
             var sx = tx - B.x, sy = ty - B.y, L2 = sx * sx + sy * sy;
             if (L2 > 1) {
                 var f = ((p.x - B.x) * sx + (p.y - B.y) * sy) / L2;
-                if (f > 0.3 && f < 0.95) { var ld = hyp(p.x - (B.x + sx * f), p.y - (B.y + sy * f)); if (ld < 16 + f * 12) lane = Math.max(lane, 28 - ld); }
+                var lowNear = f > 0.03 && f < 0.18;                    // just out of his hand
+                var lowFar = bullet && f > 0.7 && f < 0.95;             // a bullet coming in flat
+                if (lowNear || lowFar) { var ld = hyp(p.x - (B.x + sx * f), p.y - (B.y + sy * f)); if (ld < 22) lane = Math.max(lane, 26 - ld); }
             }
         });
-        if (ty < TOP + 4 || ty > BOT - 4) o -= 30;
+        if (near >= 2) o -= 10;                                       // two men around him: that's a pick waiting to happen
         if (D2 > maxD) o -= 200;
-        return { x: tx, y: ty, open: o - lane, deep: (tx - los()) * dir() / YD, T: T };
+        if (!forwardOk(tx - B.x, ty - B.y)) o -= 500;
+        return { x: tx, y: ty, open: o - lane, deep: (tx - los()) * dir() / YD, T: T, bullet: bullet, r: r };
     }
     function pressure() {
         var Q = qb(), best = 999;
@@ -375,45 +388,80 @@
         df().forEach(function (p) { if (+p._vv1 > 0 || +p._wu1 === 4) return; var d = hyp(p.x - Q.x, p.y - Q.y); if (d < best) best = d; });
         return { d: best, p: clamp((75 - best) / 50, 0, 1) };
     }
-    function aimAt(x, y) {                                         // pull the "finger" back the opposite way, then let go
-        var B = ball(), Q = qb(), nt = Q && Q._nt1 || 0.1;
+    /* the finger: pulled back the opposite way from where he's looking; length = power */
+    function setAim(x, y, Us) {
+        var B = ball(); if (!B) return;
         var dx = x - B.x, dy = y - B.y, D = hyp(dx, dy) || 1;
-        var Us = clamp(powerFor(D, nt, B._au1), 21, 100);
+        if (!forwardOk(dx, dy)) { dx = dir(); dy = 0; D = 1; }
+        Us = clamp(Us, 22, 100);
         A.sx = 240 - dx / D * Us; A.sy = 135 - dy / D * Us; A.down = true;
-        E.qb.mode = "release"; E.qb.relT = now();
+    }
+    function eyesOn(x, y) {                                        // keep aiming (the engine shows his aim line), not throwing
+        var B = ball(), Q = qb(); if (!B || !Q) return;
+        var D = hyp(x - B.x, y - B.y);
+        setAim(x, y, powerFor(D, Q._nt1 || 0.1, B._au1, false) * 0.85);
+    }
+    function aimAt(o) {                                            // set the throw, let go a moment later
+        var B = ball(), Q = qb(), nt = Q && Q._nt1 || 0.1;
+        var D = hyp(o.x - B.x, o.y - B.y) || 1;
+        B._kt1 = !!o.bullet;
+        setAim(o.x, o.y, powerFor(D, nt, B._au1, !!o.bullet));
+        E.qb.mode = "release"; E.qb.relT = now(); E.qb.target = o; E.qb.reaimed = false;
+    }
+    function throwAway() {
+        var Q = qb(); if (!Q) return;
+        aimAt({ x: Q.x + dir() * 240, y: Q.y < CY ? TOP - 80 : BOT + 80, bullet: false });
+        say("throw away");
     }
     function qbAI() {
         var B = ball(), Q = qb(), q = E.qb;
         if (!B || !Q || !q) return;
         var t = (now() - E.snapT) / 1000, st = +B._qA;
         if (q.mode === "handoff") { if (t > 0.08) A.down = false; return; }
-        if (q.mode === "release") { if (now() - q.relT > 45) { A.down = false; q.mode = "thrown"; say("throw"); } return; }
-        if (q.mode === "thrown" || q.mode === "run") return;
-        if (+B._J71 !== Q.id || st === 0) return;
-        A.down = true;
-        if (t < q.dropT) { A.sx = 240; A.sy = 135; return; }
-        if (now() - q.lastEval < 90) return;
-        q.lastEval = now();
-        var pr = pressure(), tr = t - q.dropT;
-        var R = of().filter(eligible).map(function (r) { var o = passTo(r); o.r = r; return o; });
-        if (!R.length) return;
-        // read the receivers in the order this play wants them
-        var want = E.off.intent === "deep" ? 14 : (E.off.intent === "quick" ? 4 : 9);
-        R.sort(function (a, b) { return Math.abs(a.deep - want) - Math.abs(b.deep - want); });
-        // a disguise can fool him on his first look
-        if (E.fooled && tr < q.recog && chance(0.35 - q.skl * 0.025)) { var f = R[0]; aimAt(f.x, f.y); say("fooled throw"); return; }
-        var thr = 24 - pr.p * 14 - Math.min(18, tr * 7);
-        var readN = Math.min(R.length, 1 + Math.floor(tr / (0.42 - q.skl * 0.015)));
-        for (var i = 0; i < readN; i++) if (R[i].open > thr) { aimAt(R[i].x, R[i].y); say("throw open " + Math.round(R[i].open)); return; }
-        // pressure: scramble, force it, or throw it away
-        if (pr.p > 0.75 && tr > 0.25) {
-            var spd = Q.rbE ? Q.rbE[4] : 5;
-            if (spd >= 6 && chance(0.35 + spd * 0.04)) { A.down = false; q.mode = "run"; try { _it1(B, B, true); } catch (x) { } say("scramble"); return; }
-            var best = R.slice().sort(function (a, b) { return b.open - a.open; })[0];
-            if (best.open > -14 && chance(0.4 + q.skl * 0.04)) { aimAt(best.x, best.y); say("forced"); return; }
-            if (chance(0.3 + q.skl * 0.05)) { aimAt(Q.x + dir() * 220, Q.y < CY ? TOP - 70 : BOT + 70); say("away"); return; }
+        if (q.mode === "release") {
+            if (q.target && q.target.r && !q.reaimed && now() - q.relT > 20) {          // freshest lead right before letting go
+                q.reaimed = true; var o2 = passTo(q.target.r); if (o2.open > -500) { var keep = q.relT; aimAt(o2); q.relT = keep; }
+            }
+            if (now() - q.relT > 50) { A.down = false; q.mode = "thrown"; say("throw"); }
+            return;
         }
-        if (tr > 2.6) { var b2 = R.slice().sort(function (a, b) { return b.open - a.open; })[0]; if (b2.open > -8) { aimAt(b2.x, b2.y); say("late"); return; } if (tr > 3.2) { aimAt(Q.x + dir() * 220, Q.y < CY ? TOP - 70 : BOT + 70); say("away late"); } }
+        if (q.mode === "thrown" || q.mode === "run") return;
+        if (+B._J71 !== Q.id) return;
+        // the snap: touch, then pull out of the dead zone so the play starts (routes, drop)
+        if (st === 0) { A.down = true; A.sx = 240; A.sy = 135; return; }          // finger down where the touch started
+        if (st === 1) { setAim(Q.x + dir() * 200, Q.y, 30); return; }              // ...then out of the dead zone: the snap
+        if (st !== 2) return;
+        var R = of().filter(eligible).map(passTo);
+        if (!R.length) { eyesOn(Q.x + dir() * 200, Q.y); return; }
+        var want = E.off.intent === "deep" ? 15 : (E.off.intent === "quick" ? 4 : 9);
+        R.sort(function (a, b) { return Math.abs(a.deep - want) - Math.abs(b.deep - want); });
+        var tr = t - q.dropT, cur = R[Math.min(R.length - 1, Math.max(0, Math.floor(Math.max(0, tr) / (0.5 - q.skl * 0.02))))];
+        // his eyes: a good QB looks the safety off first, then comes back to his man
+        if (t < q.dropT) {
+            if (q.skl >= 7 && R.length > 1) { var decoy = R[R.length - 1]; eyesOn(decoy.x, decoy.y); }
+            else eyesOn(R[0].x, R[0].y);
+            return;
+        }
+        eyesOn(cur.x, cur.y);
+        if (now() - q.lastEval < 80) return;
+        q.lastEval = now();
+        var pr = pressure();
+        // a disguise can fool a QB on his first look (good ones see through it)
+        if (E.fooled && tr < q.recog && !q.foolDone) { q.foolDone = true; if (chance(0.45 - q.skl * 0.04) && R[0].open > -40) { aimAt(R[0]); say("fooled throw"); return; } }
+        var thr = 26 + q.skl * 0.8 - pr.p * 18 - Math.min(18, tr * 7);     // how open is open enough: shrinks as the play ages or the rush gets home
+        var readN = Math.min(R.length, 1 + Math.floor(Math.max(0, tr) / (0.5 - q.skl * 0.02)));
+        for (var i = 0; i < readN; i++) if (R[i].open > thr) { aimAt(R[i]); say("throw " + role(R[i].r) + " open " + Math.round(R[i].open)); return; }
+        var best = R.slice().sort(function (a, b) { return b.open - a.open; })[0];
+        // nothing there: check it down once he's been through his reads
+        if (readN >= R.length && tr > 1.2 && best.open > 2) { aimAt(best); say("checkdown open " + Math.round(best.open)); return; }
+        // pressure: escape, get rid of it, never eat a drive-killing sack if he can help it
+        if (pr.p > 0.7 && tr > 0.2) {
+            var spd = Q.rbE ? Q.rbE[4] : 5;
+            if (spd >= 6 && pr.d > 18 && chance(0.25 + spd * 0.05)) { A.down = false; q.mode = "run"; try { _it1(B, B, true); } catch (x) { } say("scramble"); return; }
+            if (best.open > -6) { aimAt(best); say("throw under pressure " + Math.round(best.open)); return; }
+            if (pr.p > 0.9 && chance(0.35 + q.skl * 0.06)) { throwAway(); return; }
+        }
+        if (tr > 2.8) { if (best.open > -4) { aimAt(best); say("late " + Math.round(best.open)); } else throwAway(); }
     }
     /* the CPU ball carrier: cut away from tacklers with the same W/S the engine gives you */
     function runnerAI() {
@@ -444,9 +492,13 @@
     function frame() {
         var t = now(), dt = lastF ? Math.min(0.05, (t - lastF) / 1000) : 1 / 60;
         lastF = t;
-        of().concat(df()).forEach(function (p) {                     // speeds, for leading receivers
+        of().concat(df()).forEach(function (p) {                     // speeds per game frame (the ball flies in frames too), for leading receivers
             var pv = E.prev[p.id];
-            if (pv && dt > 0) { var v = E.vel[p.id] || { x: 0, y: 0 }; v.x = v.x * 0.6 + (p.x - pv.x) / dt * 0.4; v.y = v.y * 0.6 + (p.y - pv.y) / dt * 0.4; E.vel[p.id] = v; }
+            if (pv) {                                                      // smoothed, and a snap into position isn't a sprint
+                var v = E.vel[p.id] || { x: 0, y: 0 }, ix = p.x - pv.x, iy = p.y - pv.y, im = hyp(ix, iy);
+                if (im > 6) { ix *= 6 / im; iy *= 6 / im; }
+                v.x = v.x * 0.65 + ix * 0.35; v.y = v.y * 0.65 + iy * 0.35; E.vel[p.id] = v;
+            }
             E.prev[p.id] = { x: p.x, y: p.y };
         });
         if (A.press > 0) A.press--;
@@ -484,7 +536,7 @@
             case "fill": { var rb = slots().RB; tx = los() - d * 10; ty = rb ? rb.y : by; } break;
             case "man": {
                 var r = byId(a.who); if (!r) return;
-                var v = velOf(r); tx = r.x + v.x * 0.15 - d * 8; ty = r.y + v.y * 0.15 + (by - r.y) * 0.05; break;
+                var v = velOf(r); tx = r.x + v.x * 9 - d * 8; ty = r.y + v.y * 9 + (by - r.y) * 0.05; break;          // a step ahead of his man (speeds are per frame)
             }
             case "zone": {
                 var lx = los() + d * a.dx * YD, ly = a.y, R = a.deep ? 120 : 78, best = null, bs = -1e9;
@@ -583,7 +635,17 @@
     /* ======================================================================
        The engine reads its inputs from the CPU's "player" during its drive
        ====================================================================== */
-    function spoof() { return E.on && E.c && E.c._qA == 2; }
+    function alive() {                                              // the match this drive belongs to is still running
+        if (!E.on) return false;
+        var L; try { L = _Qm(99); } catch (x) { L = null; }
+        var c = L && L[0];
+        if (c === E.c && c._Mo != c._No) return true;
+        E.on = false; E.phase = ""; E.userId = -4; inputClear(); uiHide();
+        if (c === E.c) { try { c._uW = E.userDir; } catch (x) { } }
+        say("reset: drive no longer live");
+        return false;
+    }
+    function spoof() { return E.on && E.c && E.c._qA == 2 && E.phase !== "" && alive(); }
     function inputClear() { A.down = false; A.press = 0; A.keys = {}; A.sx = 240; A.sy = 135; }
     var o__w = W.__w, o_zB = W._zB, o_GA1 = W._GA1, o_ts1 = W._ts1, o_vs1 = W._vs1, o_Kw = W._Kw, o_Nw = W._Nw, o_rt1 = W._rt1, o_st1 = W._st1;
     W.__w = function (b) { if (!spoof()) return o__w(b); b = +b; return b === 0 ? (A.down ? 0 : 1) : (b === 1 && A.down ? 1 : 0); };
@@ -769,6 +831,7 @@
        ====================================================================== */
     var o1E1 = W._1E1, ov11 = W._v11, opG1 = W._pG1, oqA1 = W._qA1, osb2 = W._sb2, o7g1 = W._7g1;
     W._1E1 = function (dm, em) {
+        if (E.on && dm !== E.c) alive();                                       // a different match: forget the old drive
         if (E.on && dm === E.c && dm._qA != 2) engStop("drive flow");          // score, quarter, punt...: your direction back
         if (!E.on && dm && dm._3C == 3 && dm._Mo != dm._No && dm._aE1 !== E.simDrive && enabled(dm)) {
             try { if (engStart(dm)) return; } catch (err) { fail(err); E.on = false; }
@@ -776,6 +839,7 @@
         return o1E1(dm, em);
     };
     W._v11 = function (dm, em, mm) {
+        if (E.on && dm !== E.c) alive();
         if (!E.on || dm !== E.c) return ov11(dm, em, mm);
         var c = dm;
         if (c._Mo == c._No) { engStop("your ball"); return ov11(dm, em, mm); }
@@ -830,5 +894,6 @@
     if (typeof osS1 === "function") W._sS1 = function (dm, em) { if (E.on && dm && dm._K71) return; return osS1(dm, em); };   // their QB/handoff circles
     if (typeof obL1 === "function") W._bL1 = function (dm, em) { if (E.on) return; return obL1(dm, em); };
     if (typeof oxK1 === "function") W._xK1 = function (dm, em) { if (E.on) return; return oxK1(dm, em); };
+    E._dbg = function () { try { return { R: of().filter(eligible).map(function (r) { var o = passTo(r); return { role: role(r), open: Math.round(o.open), deep: Math.round(o.deep), T: +o.T.toFixed(2), bullet: o.bullet, x: Math.round(o.x), y: Math.round(o.y), rx: Math.round(r.x), ry: Math.round(r.y) }; }), pr: pressure(), dir: dir(), los: los() }; } catch (x) { return { err: String(x) }; } };
     console.log("[RB mod] playable defense (engine) ready");
 })();
