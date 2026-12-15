@@ -113,15 +113,20 @@
        Playbook
        ====================================================================== */
     var DPLAYS = [
-        { k: "c2", n: "COVER 2", t: "ZONE", d: "Two safeties split the deep field, corners squat in the flats. Takes away outside throws; the seams are soft.", look: { hi: 2 } },
-        { k: "c3", n: "COVER 3", t: "ZONE", d: "Corners and the free safety take deep thirds, four sit underneath. A solid all-round call.", look: { hi: 1 } },
-        { k: "c4", n: "QUARTERS", t: "ZONE", d: "Four deep, three underneath. Kills the deep ball, gives up short completions.", look: { hi: 2 } },
-        { k: "c1", n: "COVER 1", t: "MAN", d: "Man coverage across the board, a free safety deep and a robber in the middle.", look: { hi: 1 } },
-        { k: "c0", n: "COVER 0 BLITZ", t: "BLITZ", d: "Extra rushers, man everywhere, nobody deep. Get home fast or give up a big play.", look: { hi: 0, blitz: true } },
-        { k: "fz", n: "FIRE ZONE", t: "BLITZ", d: "A linebacker and a safety blitz while an end drops to the flat. Three deep, three under.", look: { hi: 1, blitz: true } },
-        { k: "nb", n: "NICKEL BLITZ", t: "BLITZ", d: "A defensive back comes off the edge. Man coverage with one safety deep.", look: { hi: 1 } },
-        { k: "rs", n: "RUN STOP", t: "RUN", d: "Everyone down in the box, linebackers attack the line at the snap. Risky against play action.", look: { hi: 0 } }
+        { k: "c2", n: "COVER 2", t: "ZONE", d: "Two deep halves, corners sit in the flats.", look: { hi: 2 } },
+        { k: "t2", n: "TAMPA 2", t: "ZONE", d: "Cover 2, but the middle backer runs the seam.", look: { hi: 2 } },
+        { k: "c3", n: "COVER 3", t: "ZONE", d: "Three deep thirds, four underneath.", look: { hi: 1 } },
+        { k: "c4", n: "QUARTERS", t: "ZONE", d: "Four deep, three under. No deep ball.", look: { hi: 2 } },
+        { k: "c6", n: "COVER 6", t: "ZONE", d: "Quarters to the tight end, Cover 2 away.", look: { hi: 2 } },
+        { k: "c1", n: "COVER 1", t: "MAN", d: "Man across the board, one safety deep.", look: { hi: 1 } },
+        { k: "m2", n: "2 MAN", t: "MAN", d: "Tight man underneath, two safeties over the top.", look: { hi: 2 } },
+        { k: "pv", n: "PREVENT", t: "DEEP", d: "Rush three, everyone deep. No big play late.", look: { hi: 2, prev: true } },
+        { k: "c0", n: "COVER 0 BLITZ", t: "BLITZ", d: "Six coming, man everywhere, nobody deep.", look: { hi: 0, blitz: true } },
+        { k: "fz", n: "FIRE ZONE", t: "BLITZ", d: "A backer and a safety blitz, three deep.", look: { hi: 1, blitz: true } },
+        { k: "nb", n: "NICKEL BLITZ", t: "BLITZ", d: "A DB off the edge, man with one deep.", look: { hi: 1 } },
+        { k: "rs", n: "RUN STOP", t: "RUN", d: "Everyone in the box, backers attack the line.", look: { hi: 0 } }
     ];
+    var PKEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "="];
     var DMAP = {}; DPLAYS.forEach(function (p) { DMAP[p.k] = p; });
     var ADJ = [
         { k: "cov", n: "COVERAGE", o: [["press", "PRESS"], ["norm", "NORMAL"], ["off", "OFF"]] },
@@ -216,6 +221,24 @@
         return "punt";
     }
     /* any down: the half or the game is about to run out, kick it now while there's time */
+    /* prevent, only when it's needed: the offense needs a long touchdown (or a long field goal won't do) with the clock nearly gone */
+    function needPrevent() {
+        var s = gameState();
+        var endHalf = s.q === 2 && s.secs <= 25 && s.fg > 57;                               // a heave to end the half, out of kicking range
+        var endGame = s.q >= 4 && s.secs <= 75 && s.diff <= -4 && s.diff >= -8 && s.sp < 35;   // you're up 4-8, they need a touchdown and they're not close
+        var lastSnaps = s.q >= 4 && s.secs <= 15 && s.diff < 0 && s.diff >= -8 && s.fg > 57; // a field goal can't save them from here
+        return endHalf || endGame || lastSnaps;
+    }
+    /* what a defensive coordinator dials up for this down: the card that comes pre-picked (you can always change it) */
+    function coachCall() {
+        var s = gameState(), r = Math.random();
+        if (needPrevent()) return "pv";
+        if (s.tg <= 1 || (s.tg <= 2 && s.dn >= 3)) return r < 0.45 ? "rs" : (r < 0.75 ? "c0" : "c1");                  // short yardage
+        if (s.sp >= 40) return r < 0.35 ? "c1" : (r < 0.6 ? "m2" : (r < 0.8 ? "c0" : "c6"));                          // red zone: tight coverage
+        if (s.dn >= 3 && s.tg >= 8) return r < 0.25 ? "c4" : (r < 0.45 ? "t2" : (r < 0.65 ? "m2" : (r < 0.82 ? "c6" : "fz")));  // 3rd and long: keep it in front, then tackle
+        if (s.dn >= 3) return r < 0.25 ? "c1" : (r < 0.45 ? "m2" : (r < 0.65 ? "nb" : (r < 0.82 ? "c3" : "fz")));
+        return r < 0.22 ? "c3" : (r < 0.38 ? "c2" : (r < 0.52 ? "t2" : (r < 0.64 ? "c6" : (r < 0.76 ? "c1" : (r < 0.84 ? "c4" : (r < 0.92 ? "rs" : "fz"))))));
+    }
     function clockKick() {
         var s = gameState();
         if (!(s.q === 2 || s.q >= 4) || s.secs > 7 || s.fg > 57) return false;
@@ -252,6 +275,7 @@
             setSkin(p, e);
         });
         E.call = JSON.parse(JSON.stringify(E.lastCall || E.call));
+        E.coach = coachCall(); E.call.play = E.coach;                 // the coach's call comes pre-picked: prevent only when it's needed
         E.down = +c._Oo; E.togo = +c._ky; E.spot = +c._r11;
         uiCall();
     }
@@ -276,7 +300,7 @@
         return s;
     }
     function lookFor(call) {
-        var base = DMAP[call.play].look, L = { hi: base.hi, blitz: !!base.blitz, press: call.adj.cov === "press", off: call.adj.cov === "off" };
+        var base = DMAP[call.play].look, L = { hi: base.hi, blitz: !!base.blitz, press: call.adj.cov === "press", off: call.adj.cov === "off", prev: !!base.prev };
         if (call.dis === "blitz") L.blitz = true;
         if (call.dis === "2high") { L.hi = 2; L.blitz = false; }
         if (call.dis === "press") { L.press = true; L.hi = Math.min(L.hi, 1); }
@@ -294,6 +318,10 @@
         else { place(s.FS, 6, s.WR1 ? (s.WR1.y + by) / 2 : by - 70); place(s.SS, 5, s.TE ? s.TE.y : by + 40); }
         if (L.blitz) { place(s.WLB, 1.6, by - 24); place(s.SLB, 1.6, by + 24); place(s.MLB, 3, by); }
         if (E.call.play === "rs") { place(s.WLB, 3.2, by - 30); place(s.MLB, 3.5, by); place(s.SLB, 3.2, by + 30); }
+        if (L.prev) {                                                 // prevent: the whole back end way off the ball
+            if (s.WR1) place(s.CB1, 11, s.WR1.y + 10); if (s.WR2) place(s.CB2, 11, s.WR2.y - 10);
+            place(s.FS, 20, CY - 70); place(s.SS, 20, CY + 70); place(s.MLB, 7, by);
+        }
     }
     /* what the QB sees before the snap */
     function readLook() {
@@ -305,7 +333,7 @@
             if (d < 3.2 && Math.abs(p.y - by) < 75) box++;
             if (role(p) === 8 && d < 2.2) press++;
         });
-        return { hi: Math.min(2, deep), blitz: box >= 2, press: press >= 1 };
+        return { hi: Math.min(2, deep), blitz: box >= 2, press: press >= 1, prev: deep >= 4 };
     }
     function assignDefense() {
         var s = slots(), k = E.call.play, adj = E.call.adj, by = +E.c._Xg1 || CY, a = {};
@@ -319,6 +347,15 @@
             case "c0": a.CB1 = m(s.WR1); a.CB2 = m(s.WR2); a.SS = m(s.TE); a.MLB = m(s.RB); a.WLB = rush; a.SLB = rush; a.FS = z(8, by); break;
             case "fz": a.DE2 = z(4, BOT - 50); a.WLB = rush; a.SS = rush; a.CB1 = z(15, CY - 118, 1); a.CB2 = z(15, CY + 118, 1); a.FS = z(16, CY, 1); a.MLB = z(7, by); a.SLB = z(6, by - 90); break;
             case "nb": a.SS = rush; a.CB1 = m(s.WR1); a.CB2 = m(s.WR2); a.SLB = m(s.TE); a.WLB = m(s.RB); a.MLB = z(8, by); a.FS = z(17, CY, 1); break;
+            case "t2": a.CB1 = z(5, TOP + 42); a.CB2 = z(5, BOT - 42); a.FS = z(15, CY - 94, 1); a.SS = z(15, CY + 94, 1); a.MLB = z(13, CY, 1); a.WLB = z(8, by - 70); a.SLB = z(8, by + 70); break;
+            case "m2": a.CB1 = m(s.WR1); a.CB2 = m(s.WR2); a.SLB = m(s.TE); a.WLB = m(s.RB); a.MLB = z(7, by); a.FS = z(16, CY - 88, 1); a.SS = z(16, CY + 88, 1); break;
+            case "c6": {
+                var teTop = s.TE ? s.TE.y < by : true;              // the strong side is the tight end's
+                if (teTop) { a.CB1 = z(13, CY - 128, 1); a.FS = z(14, CY - 46, 1); a.CB2 = z(5, BOT - 42); a.SS = z(15, CY + 88, 1); }
+                else { a.CB2 = z(13, CY + 128, 1); a.SS = z(14, CY + 46, 1); a.CB1 = z(5, TOP + 42); a.FS = z(15, CY - 88, 1); }
+                a.WLB = z(6, by - 82); a.MLB = z(8, by); a.SLB = z(6, by + 82); break;
+            }
+            case "pv": a.CB1 = z(17, CY - 125, 1); a.CB2 = z(17, CY + 125, 1); a.FS = z(24, CY - 50, 1); a.SS = z(24, CY + 50, 1); a.MLB = z(12, by, 1); a.WLB = z(9, by - 88); a.SLB = z(9, by + 88); a.DT2 = z(4, by); break;
             case "rs": a.CB1 = m(s.WR1); a.CB2 = m(s.WR2); a.SS = m(s.TE); a.FS = z(10, by); a.WLB = { t: "fill" }; a.MLB = { t: "fill" }; a.SLB = { t: "fill" }; break;
             default: a.CB1 = z(15, CY - 118, 1); a.CB2 = z(15, CY + 118, 1); a.FS = z(16, CY, 1); a.SS = z(6, by + 96); a.WLB = z(7, by - 48); a.MLB = z(8, by); a.SLB = z(7, by + 48);
         }
@@ -426,18 +463,19 @@
         else I.name = I.kind === "mid" ? "out" : (dmax <= 2 ? "flat" : "quick out");
         return I;
     }
-    var COVN = { C0: "COVER 0", C1: "COVER 1", C2: "COVER 2", C3: "COVER 3", C4: "QUARTERS", M2: "2-MAN" };
+    var COVN = { C0: "COVER 0", C1: "COVER 1", C2: "COVER 2", C3: "COVER 3", C4: "QUARTERS", M2: "2-MAN", T2: "TAMPA 2", PV: "PREVENT" };
     /* before the snap: the shell, the box and the corners' alignment */
-    function preCov(L) { return L.hi >= 2 ? "C2" : (L.hi === 1 ? (L.press ? "C1" : "C3") : "C0"); }
+    function preCov(L) { return L.prev ? "PV" : L.hi >= 2 ? "C2" : (L.hi === 1 ? (L.press ? "C1" : "C3") : "C0"); }
     /* after the snap: who's coming, who's bailing deep, are the corners carrying their men */
     function postRead() {
-        var Q = qb(), rush = 0, deep = 0, man = 0, cbs = 0;
+        var Q = qb(), rush = 0, deep = 0, man = 0, cbs = 0, deepLB = 0, maxD = 0;
         var tgt = of().filter(function (p) { var r = role(p); return r === 3 || r === 4; });
         df().forEach(function (p) {
             var d = depth(p), v = velOf(p), vx = v.x * dir();
+            if (d > maxD) maxD = d;
             var tq = Q ? ((Q.x - p.x) * v.x + (Q.y - p.y) * v.y) / (hyp(Q.x - p.x, Q.y - p.y) || 1) : 0;
             if (role(p) === 6 ? (tq > 0.4 || d < 1) : (d < 1.2 || (d < 4 && tq > 1.4))) rush++;
-            if ((d > 10 && vx > -0.8) || (d > 6 && vx > 1.6)) deep++;      // a safety rotating down isn't deep help
+            if ((d > 10 && vx > -0.8) || (d > 6 && vx > 1.6)) { deep++; if (role(p) === 7 && Math.abs(p.y - CY) < 70) deepLB++; }   // a safety rotating down isn't deep help
             if (role(p) === 8) {
                 cbs++;
                 var w = null, wd = 1e9; tgt.forEach(function (o) { var k = hyp(o.x - p.x, o.y - p.y); if (k < wd) { wd = k; w = o; } });
@@ -445,7 +483,7 @@
             }
         });
         var isMan = cbs > 0 && man >= Math.min(2, cbs);
-        var cov = deep >= 4 ? "C4" : deep === 3 ? "C3" : deep === 2 ? (isMan ? "M2" : "C2") : deep === 1 ? (isMan ? "C1" : "C3") : "C0";
+        var cov = deep >= 5 || (deep >= 4 && maxD > 19) ? "PV" : deep >= 4 ? "C4" : deep === 3 ? (deepLB && !isMan ? "T2" : "C3") : deep === 2 ? (isMan ? "M2" : "C2") : deep === 1 ? (isMan ? "C1" : "C3") : "C0";
         return { cov: cov, blitz: rush >= 5, rush: rush, man: isMan };
     }
     /* how well his route beats that coverage, in this down and distance */
@@ -458,6 +496,8 @@
             case "C1": v += ins && k !== "deep" ? 1.8 : 0; v += k === "short" && ins ? 1 : 0; break;                                                                                         // man, one high: crossers and slants
             case "M2": v += ins ? 1.8 : 0; v += k === "mid" ? 1 : 0; v += I.vert ? -0.5 : 0; break;
             case "C0": v += k === "short" ? 3 : 0; v += ins ? 1 : 0; v += I.vert ? -1 : 0; break;                                                                                          // nobody deep: hit it fast
+            case "T2": v += k === "mid" && (out || I.back) ? 2.6 : 0; v += k === "short" ? 1.2 : 0; v += I.vert && I.name !== "go" ? -2 : 0; break;                                       // the backer takes the seam: hit the sideline hole
+            case "PV": v += k === "short" ? 2.5 : 0; v += k === "short" && out ? 0.8 : 0; v += k === "mid" ? 0.4 : 0; v += I.vert ? -3 : 0; break;                                          // take what's underneath, get out of bounds
         }
         if (cov === "C1" || cov === "M2" || cov === "C0") {           // man: go where he's the better player
             var dfn = null, dd = 1e9; df().forEach(function (p) { var k2 = hyp(p.x - r.x, p.y - r.y); if (role(p) >= 7 && k2 < dd) { dd = k2; dfn = p; } });
@@ -630,6 +670,15 @@
             lr.quick = plan.quick; q.readIdx = 0;
             say("read " + lr.saw + (lr.quick ? " quick" : "") + " first " + lr.first);
         }
+        if (q.postDone && !q.post2 && q.sees && q.skl >= 7 && plan && t >= q.recog + 0.35) {
+            q.post2 = true;
+            var pr2 = postRead(), lr2 = E.lastRead || {};
+            if ((pr2.cov === "T2" || pr2.cov === "PV") && pr2.cov !== plan.cov) {
+                q.plan = plan = makePlan(pr2.cov, pr2.blitz, plan.quick);
+                lr2.saw = COVN[pr2.cov]; var f2 = plan.info[0]; if (f2) lr2.first = nameOf(f2.r) + " (" + f2.I.name + ")";
+                say("second look: " + lr2.saw);
+            }
+        }
         var fresh = !q.R || now() - q.lastEval >= 80;
         var R = fresh ? of().filter(eligible).map(passTo) : q.R.filter(function (o) { return eligible(o.r); });
         if (fresh) q.lastEval = now();
@@ -751,7 +800,7 @@
         });
         if (A.press > 0) A.press--;
         switch (E.phase) {
-            case "call": if (E.auto) { E.call.play = DPLAYS[(Math.random() * 8) | 0].k; E.call.dis = DISG[(Math.random() * 4) | 0][0]; callDone(); } break;
+            case "call": if (E.auto) { E.call.play = E.forcePlay || E.coach || coachCall(); E.call.dis = DISG[(Math.random() * 4) | 0][0]; callDone(); } break;
             case "pick":
                 if (E.auto && E.userId < 0) pickUser(slots().MLB);
                 if (E.userId > 0 && now() - E.pickT > 700) doSnap();
@@ -855,7 +904,10 @@
         if (set && set.style.display === "flex") return;
         K[k] = true;
         if (E.phase === "call") {
-            if (k.length === 1 && k >= "1" && k <= "8") { E.call.play = DPLAYS[+k - 1].k; uiCall(); }
+            var ki = PKEYS.indexOf(k);
+            if (ki >= 0 && DPLAYS[ki]) { E.call.play = DPLAYS[ki].k; uiCall(); }
+            var mv = { arrowleft: -1, arrowright: 1, arrowup: -4, arrowdown: 4 }[k];
+            if (mv) { var ci = 0; DPLAYS.forEach(function (p, i) { if (p.k === E.call.play) ci = i; }); E.call.play = DPLAYS[(ci + mv + DPLAYS.length) % DPLAYS.length].k; uiCall(); }
             if (k === "enter") callDone();
         } else if (E.phase === "pick") {
             if (k === "enter" || k === " ") { if (E.userId < 0) pickUser(slots().MLB); E.pickT = now() - 500; }
@@ -973,14 +1025,14 @@
         var s =
             "#rb-def{position:fixed;inset:0;z-index:60;pointer-events:none;display:flex;align-items:center;justify-content:center;color:#fff;font-family:" + C + ";user-select:none;-webkit-user-select:none}" +
             "#rb-def .st{position:relative;width:960px;height:540px;flex:none}" +
-            "#rb-def .bn{position:absolute;left:50%;top:20px;transform:translateX(-50%) skewX(-10deg);min-width:260px;padding:8px 28px 9px;text-align:center;" +
+            "#rb-def .bn{position:absolute;left:50%;top:6px;transform:translateX(-50%) skewX(-10deg);min-width:260px;padding:8px 28px 9px;text-align:center;" +
             "background:linear-gradient(180deg,rgba(13,20,38,.92),rgba(6,10,20,.92));border-left:4px solid #e1263c;box-shadow:0 10px 28px rgba(0,0,0,.5);opacity:0;transition:opacity .2s}" +
             "#rb-def .bn.on{opacity:1}#rb-def .bn b{display:block;font-family:" + F + ";font-weight:normal;font-size:26px;letter-spacing:1px;transform:skewX(10deg)}" +
             "#rb-def .bn i{display:block;font-style:normal;font-size:13px;letter-spacing:3px;color:#c9d3e6;transform:skewX(10deg)}" +
             "#rb-def .hint{position:absolute;left:50%;bottom:74px;transform:translateX(-50%);padding:7px 18px;font-size:14px;letter-spacing:2.5px;background:rgba(5,9,18,.82);" +
             "border:1px solid rgba(255,255,255,.18);white-space:nowrap;opacity:0;transition:opacity .2s}#rb-def .hint.on{opacity:1}" +
             "#rb-def .hint em{font-style:normal;color:#ff6b6b}#rb-def .hint u{text-decoration:none;color:#6fb0ff}" +
-            "#rb-def .pc{position:absolute;left:24px;right:24px;bottom:122px;height:300px;pointer-events:auto;background:linear-gradient(170deg,rgba(17,26,46,.95),rgba(7,11,22,.96) 70%);" +
+            "#rb-def .pc{position:absolute;left:24px;right:24px;bottom:122px;height:318px;pointer-events:auto;background:linear-gradient(170deg,rgba(17,26,46,.95),rgba(7,11,22,.96) 70%);" +
             "border:1px solid rgba(255,255,255,.14);box-shadow:0 20px 50px rgba(0,0,0,.6);transform:translateY(470px);opacity:0;transition:transform .28s cubic-bezier(.2,.8,.2,1),opacity .2s}" +
             "#rb-def .pc.on{transform:none;opacity:1}#rb-def .pc::before{content:'';position:absolute;left:0;top:0;right:0;height:4px;background:linear-gradient(90deg,#1f5bff,#e1263c,#e9a40c)}" +
             "#rb-def .hd{position:absolute;left:20px;right:20px;top:14px;height:30px;display:flex;align-items:center;gap:12px}" +
@@ -989,19 +1041,21 @@
             "#rb-def .hd span{font-size:14px;letter-spacing:2px;color:#aebbd3}" +
             "#rb-def .hd .sim{margin-left:auto;pointer-events:auto;font-family:" + C + ";font-size:12px;letter-spacing:2px;color:#c6cfdd;background:transparent;border:1px solid rgba(255,255,255,.3);padding:5px 12px;cursor:pointer}" +
             "#rb-def .hd .sim:hover{border-color:#fff;color:#fff}" +
-            "#rb-def .grid{position:absolute;left:20px;right:20px;top:52px;display:grid;grid-template-columns:repeat(4,1fr);gap:8px}" +
-            "#rb-def .card{height:62px;padding:7px 10px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.08);cursor:pointer;position:relative;overflow:hidden;transition:background .12s}" +
+            "#rb-def .grid{position:absolute;left:20px;right:20px;top:52px;display:grid;grid-template-columns:repeat(4,1fr);gap:6px 8px}" +
+            "#rb-def .card{box-sizing:border-box;height:52px;padding:6px 10px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.08);cursor:pointer;position:relative;overflow:hidden;transition:background .12s}" +
             "#rb-def .card:hover{background:rgba(255,255,255,.12)}#rb-def .card.on{background:#fff;color:#0a0f1a;border-color:#fff}" +
             "#rb-def .card b{display:block;font-family:" + F + ";font-weight:normal;font-size:15px;letter-spacing:.4px}" +
-            "#rb-def .card small{display:block;font-size:11px;line-height:1.25;color:#9aa6bd;margin-top:2px;max-height:28px;overflow:hidden}#rb-def .card.on small{color:#3b4458}" +
+            "#rb-def .card small{display:block;font-size:11px;line-height:1.25;color:#9aa6bd;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-right:14px}#rb-def .card.on small{color:#3b4458}" +
+            "#rb-def .card .ky{position:absolute;right:8px;bottom:5px;font-style:normal;font-size:10px;color:#6f7b93}#rb-def .card.on .ky{color:#556}" +
+            "#rb-def .card .co{position:absolute;right:64px;top:6px;text-decoration:none;font-size:10px;letter-spacing:2px;padding:1px 6px;background:#e9a40c;color:#111}" +
             "#rb-def .card em{position:absolute;right:8px;top:7px;font-style:normal;font-size:10px;letter-spacing:2px;padding:1px 6px;background:#1f5bff;color:#fff}" +
-            "#rb-def .card em.BLITZ{background:#e1263c}#rb-def .card em.MAN{background:#7a3cff}#rb-def .card em.RUN{background:#e9a40c;color:#111}" +
-            "#rb-def .rows{position:absolute;left:20px;right:220px;top:200px;display:grid;grid-template-columns:1fr 1fr;gap:6px 18px}" +
+            "#rb-def .card em.BLITZ{background:#e1263c}#rb-def .card em.MAN{background:#7a3cff}#rb-def .card em.RUN{background:#e9a40c;color:#111}#rb-def .card em.DEEP{background:#12a38b}" +
+            "#rb-def .rows{position:absolute;left:20px;right:220px;top:230px;display:grid;grid-template-columns:1fr 1fr;gap:6px 18px}" +
             "#rb-def .row{display:flex;align-items:center;gap:10px}#rb-def .row label{width:84px;flex:none;font-size:12px;letter-spacing:2px;color:#aebbd3}" +
             "#rb-def .seg{display:flex;gap:4px;flex:1}#rb-def .seg button{flex:1;height:26px;border:0;padding:0 3px;cursor:pointer;font-family:" + C + ";font-size:12px;letter-spacing:1px;color:#c6cfdd;background:rgba(255,255,255,.07);transform:skewX(-10deg)}" +
             "#rb-def .seg button span{display:inline-block;transform:skewX(10deg);white-space:nowrap}#rb-def .seg button:hover{background:rgba(255,255,255,.16);color:#fff}" +
             "#rb-def .seg button.on{background:#fff;color:#0a0f1a}" +
-            "#rb-def .go{position:absolute;right:20px;bottom:18px;width:180px;height:74px;font-family:" + F + ";font-size:24px;color:#0a0f1a;background:#fff;border:0;cursor:pointer;transform:skewX(-10deg);box-shadow:0 6px 18px rgba(0,0,0,.45)}" +
+            "#rb-def .go{position:absolute;right:20px;bottom:16px;width:180px;height:68px;font-family:" + F + ";font-size:24px;color:#0a0f1a;background:#fff;border:0;cursor:pointer;transform:skewX(-10deg);box-shadow:0 6px 18px rgba(0,0,0,.45)}" +
             "#rb-def .go i{display:inline-block;font-style:normal;transform:skewX(10deg)}#rb-def .go small{display:block;font-family:" + C + ";font-size:11px;letter-spacing:2px;color:#556}" +
             "#rb-def .go:hover{filter:brightness(1.08)}" +
             "#rb-def .lr{position:absolute;left:0;top:-30px;height:24px;max-width:100%;display:flex;align-items:center;gap:6px;padding:0 12px;font-size:12px;letter-spacing:1.5px;color:#c9d3e6;" +
@@ -1059,7 +1113,8 @@
         }
         h += '<div class="grid">';
         DPLAYS.forEach(function (p, i) {
-            h += '<div class="card' + (call.play === p.k ? " on" : "") + '" data-k="play" data-v="' + p.k + '"><em class="' + p.t + '">' + p.t + "</em><b>" + (i + 1) + ". " + p.n + "</b><small>" + p.d + "</small></div>";
+            h += '<div class="card' + (call.play === p.k ? " on" : "") + '" data-k="play" data-v="' + p.k + '"><em class="' + p.t + '">' + p.t + "</em>" + (E.coach === p.k ? '<u class="co">COACH</u>' : "") +
+                 "<b>" + p.n + "</b><small>" + p.d + '</small><i class="ky">' + PKEYS[i] + "</i></div>";
         });
         h += "</div><div class=\"rows\">";
         ADJ.forEach(function (a) {
@@ -1161,6 +1216,7 @@
     if (typeof osS1 === "function") W._sS1 = function (dm, em) { if (E.on && dm && dm._K71) return; return osS1(dm, em); };   // their QB/handoff circles
     if (typeof obL1 === "function") W._bL1 = function (dm, em) { if (E.on) return; return obL1(dm, em); };
     /* the HUD (scorebug, kick tag, ball carrier's name) stays up on defense: the CPU's players are real now */
+    E._coach = function () { return { call: coachCall(), prevent: needPrevent(), s: gameState() }; };
     E._route = function () { return of().filter(eligible).map(function (r) { var P = routeOf(r); return { role: role(r), at: [Math.round(r.x), Math.round(r.y)], o: [r._4z1, r._5z1], Zs: r._Zs1, J: r._Jz1, pts: P && P.map(function (p) { return [Math.round((p.x - los()) * dir() / YD), Math.round(p.y)]; }) }; }); };
     E._dbg = function () { try { return { R: of().filter(eligible).map(function (r) { var o = passTo(r); return { role: role(r), open: Math.round(o.open), deep: Math.round(o.deep), T: +o.T.toFixed(2), bullet: o.bullet, x: Math.round(o.x), y: Math.round(o.y), rx: Math.round(r.x), ry: Math.round(r.y) }; }), pr: pressure(), dir: dir(), los: los() }; } catch (x) { return { err: String(x) }; } };
     console.log("[RB mod] playable defense (engine) ready");
