@@ -43,7 +43,7 @@
     function chance(p) { return Math.random() < p; }
     function now() { return performance.now(); }
     function pickW(list) { var t = 0, i; for (i = 0; i < list.length; i++) t += list[i][1]; var r = Math.random() * t; for (i = 0; i < list.length; i++) { r -= list[i][1]; if (r <= 0) return list[i][0]; } return list[0][0]; }
-    function say(s) { E.log.push(s); if (E.log.length > 80) E.log.shift(); }
+    function say(s) { E.log.push(s); E.logN = (E.logN || 0) + 1; if (E.log.length > 80) E.log.shift(); }
     function fail(err) { E.err = String(err && err.stack || err); console.log("[RB def] " + E.err); }
     function rating(e) { try { return rbEntryRating(e); } catch (x) { return 5; } }
     function insts(o) { var r = [], L; try { L = _Qm(o) || []; } catch (x) { return r; } for (var k in L) if (L.hasOwnProperty(k)) r.push(L[k]); return r; }
@@ -178,14 +178,46 @@
     }
 
     /* fourth down: kick, punt or go */
+    /* the game's difficulty as 0 (Easy) .. 1 (Extreme): it sets how sharp the CPU offense is against you */
+    function diffLevel() {
+        var g = E.g || {}, q = +g._3Q;
+        if (!(q >= 1)) return clamp(0.4 + (+g._Q41 || 0) * 0.06, 0, 1);        // Dynamic: follows the game's own rating
+        return [0.4, 0.1, 0.4, 0.7, 1][Math.min(4, Math.round(q))];
+    }
+    /* the clock and the score, from the offense's side */
+    function gameState() {
+        var c = E.c, sp = +c._r11;
+        return { sp: sp, tg: +c._ky, dn: +c._Oo, q: +c._rV || 1, secs: (+c._yt1 || 0) * 60 + (+c._zt1 || 0),
+                 diff: (+c._fE1[E.offI] || 0) - (+c._fE1[E.defI] || 0), fg: 50 - sp + 17 };   // fg: how long the kick would be
+    }
+    /* 4th down, like a coach who knows the clock: take the points when they help, go for it when only a touchdown will do */
     function fourthDown() {
-        var c = E.c, sp = +c._r11, tg = +c._ky, q = +c._rV || 1, secs = (+c._yt1 || 0) * 60 + (+c._zt1 || 0);
-        var diff = (+c._fE1[E.offI] || 0) - (+c._fE1[E.defI] || 0);
-        if (q >= 4 && secs < 180 && diff < 0 && !(sp >= 15 && diff >= -3)) return "go";
-        if (sp >= 15) return (tg <= 1 && sp >= 44 && chance(0.4)) ? "go" : "fg";
-        if (tg <= 1 && sp >= -5 && chance(0.55)) return "go";
-        if (tg <= 2 && sp >= 5 && chance(0.4)) return "go";
+        var s = gameState(), inR = s.fg <= 52, longR = s.fg <= 57, late = s.q >= 4;
+        if (late && s.secs <= 420) {
+            if (s.diff < -3) {                                        // a field goal doesn't save them
+                if (s.secs <= 240 || s.diff < -10) return "go";
+                return inR ? "fg" : (s.tg <= 2 && s.sp >= -10 ? "go" : "punt");
+            }
+            if (s.diff <= 0) {                                        // a field goal ties it or wins it
+                if (inR || (longR && s.secs <= 90)) return "fg";
+                if (s.secs <= 120) return "go";
+                return s.tg <= 1 && s.sp >= 0 ? "go" : "punt";
+            }
+            if (inR) return "fg";                                     // ahead: points and the clock both help
+            return s.tg <= 1 && s.sp >= 10 && s.secs <= 120 ? "go" : "punt";
+        }
+        if (s.q === 2 && s.secs <= 40 && longR) return "fg";
+        if (inR) return (s.tg <= 1 && s.sp >= 45 && chance(0.4)) ? "go" : "fg";
+        if (s.tg <= 1 && s.sp >= -5 && chance(0.55)) return "go";
+        if (s.tg <= 2 && s.sp >= 5 && chance(0.4)) return "go";
         return "punt";
+    }
+    /* any down: the half or the game is about to run out, kick it now while there's time */
+    function clockKick() {
+        var s = gameState();
+        if (!(s.q === 2 || s.q >= 4) || s.secs > 7 || s.fg > 57) return false;
+        if (s.q >= 4 && (s.diff < -3 || s.diff > 0)) return false;   // needs a touchdown, or already winning
+        return true;
     }
 
     /* ======================================================================
@@ -194,6 +226,7 @@
     function setupPlay() {
         var c = E.c;
         E.phase = "call"; E.t0 = now(); E.userId = -4; E.pickT = 0; E.snapT = 0; E.qb = null; E.assign = {}; E.prev = {}; E.vel = {};
+        E.dl = diffLevel(); E.jk = {};
         inputClear();
         // the offense on the field is the CPU's: their faces, their QB's arm, none of your names or stats
         var O = of().sort(function (a, b) { return a.y - b.y; });
@@ -333,7 +366,9 @@
         var target = E.off.run && s.RB ? s.RB : B;
         A.wx = target.x; A.wy = target.y; A.sx = 240; A.sy = 135; A.down = true; A.press = 2;
         E.phase = "live"; E.snapT = now();
-        E.qb = { mode: E.off.run ? "handoff" : "drop", lastEval: 0, skl: qs, recog: 0.22 + (10 - qs) * 0.05, postDone: false };
+        var dl = E.dl === undefined ? 0.4 : E.dl;
+        E.qb = { mode: E.off.run ? "handoff" : "drop", lastEval: 0, skl: qs, recog: (0.22 + (10 - qs) * 0.05) * (1.45 - 0.75 * dl), postDone: false,
+                 slow: 1.3 - 0.5 * dl, blind: chance(0.4 * (1 - dl)) };
         E.lastRead = null;                                            // a run: nothing to show after it
         if (!E.off.run) {
             // the pre-snap read: the shell he sees, the box, press or off. A disguise shows him the wrong picture.
@@ -344,7 +379,7 @@
             E.qb.plan = plan; E.qb.pre = pc;
             E.qb.dropT = quick ? 0.3 + (10 - qs) * 0.012 : (first && first.I.kind === "deep" ? 0.95 : (first && first.I.kind === "short" ? 0.5 : 0.72));
             // will he see through a disguise once the ball is snapped?
-            E.qb.sees = !E.fooled || chance(0.25 + qs * 0.065);
+            E.qb.sees = !E.fooled || chance(clamp(0.1 + qs * 0.06 + (dl - 0.4) * 0.5, 0.05, 0.95));
             E.lastRead = { qb: nameOf(s.QB), saw: COVN[pc], quick: quick, first: first ? nameOf(first.r) + " (" + first.I.name + ")" : "", hot: false, fooled: false, seen: false };
         }
         if (E.audible) uiBanner(E.audible, "", 1);
@@ -461,21 +496,40 @@
     /* the engine turns a "throw" backwards into a QB run, so only aim forward of square */
     function forwardOk(dx, dy) { var a = Math.atan2(dy, dx) * 180 / Math.PI; return dir() > 0 ? Math.abs(a) < 95 : Math.abs(a) > 85; }
     /* where to throw to reach this receiver, and how open he'll be when it gets there (units; > 0 = open) */
-    function passTo(r) {
+    /* follow the throw frame by frame. While it's low enough to catch (30 or under), whoever gets a hand on it first has it:
+       the receiver (on his route) or a defender (keeps going his way for a beat, then breaks on the ball) */
+    function simThrow(B, tx, ty, nt, bullet, r) {
+        var D = hyp(tx - B.x, ty - B.y) || 1, ux = (tx - B.x) / D, uy = (ty - B.y) / D;
+        var Us = clamp(powerFor(D, nt, B._au1, bullet, CHEST), 22, 100);
+        var mt = Us * nt * (bullet ? 1.2 : 1), ot = mt * 0.35 * (bullet ? 0.5 : 1), au = Math.max(+B._au1 || 1, 1.01), x = B.x, y = B.y;
+        var vr = velOf(r), worst = 99, defs = [];
+        df().forEach(function (p) { if (+p._wu1 !== 4 && !(+p._vv1 > 0)) defs.push({ p: p, v: velOf(p) }); });   // a blocked man can't make a play on it
+        for (var i = 1; i < 300 && au > 1; i++) {
+            mt *= 0.986; ot -= 0.08; x += ux * mt; y += uy * mt; au += ot;
+            if (au > 30) continue;
+            if (hyp(r.x + vr.x * i - x, r.y + vr.y * i - y) <= 16) return { safe: true, margin: worst, n: i };
+            for (var k = 0; k < defs.length; k++) {
+                var dk = defs[k], f = Math.min(i, 8);
+                var m = hyp(dk.p.x + dk.v.x * f - x, dk.p.y + dk.v.y * f - y) - (16 + 3.3 * Math.max(0, i - 8));
+                if (m < worst) worst = m;
+                if (m <= 0) return { safe: false, margin: m, n: i, by: dk.p };
+            }
+        }
+        return { safe: false, margin: worst, n: i };
+    }
+    function variant(r, bullet) {
         var B = ball(), Q = qb(), nt = Q && Q._nt1 || 0.1, v = velOf(r);
-        var tx = r.x, ty = r.y, T = 36, bullet = false;             // T: frames until it gets there
-        for (var i = 0; i < 4; i++) {
+        var tx = r.x, ty = r.y, T = 36;                              // T: frames until it gets there
+        for (var i = 0; i < 3; i++) {
             var D = hyp(tx - B.x, ty - B.y);
-            bullet = D < 330;                                        // firm and flat underneath, a touch pass deep
             T = flight(powerFor(D, nt, B._au1, bullet, CHEST) * nt, B._au1, bullet, CHEST).n + 3;
             tx = r.x + v.x * T; ty = r.y + v.y * T;
         }
         ty = clamp(ty, TOP + 10, BOT - 10);
-        var maxD = flight(100 * nt, B._au1, false, CHEST).d;
-        if (hyp(tx - B.x, ty - B.y) > maxD * 0.96) return { x: tx, y: ty, open: -999, deep: (tx - los()) * dir() / YD, T: T, bullet: false, r: r };
-        var D2 = hyp(tx - B.x, ty - B.y);
+        var deep = (tx - los()) * dir() / YD, D2 = hyp(tx - B.x, ty - B.y);
+        if (D2 > flight(100 * nt, B._au1, bullet, CHEST).d * 0.96 || !forwardOk(tx - B.x, ty - B.y)) return { x: tx, y: ty, open: -999, deep: deep, T: T, bullet: bullet, r: r, safe: false };
         // separation when the ball gets there: each defender closes at about the receiver's own speed after a beat to react
-        var vR = hyp(v.x, v.y), o = 999, lane = 0, near = 0;
+        var vR = hyp(v.x, v.y), o = 999, near = 0;
         df().forEach(function (p) {
             if (+p._wu1 === 4) return;
             var vp = velOf(p), vD = clamp(Math.max(hyp(vp.x, vp.y), vR) * 0.95, 1.8, 4.8);
@@ -483,19 +537,19 @@
             var sep = dd - vD * Math.max(0, T - 12) - 12;
             if (sep < o) o = sep;
             if (dd < 70) near++;
-            // a ball that's still low near a defender gets tipped: matters for bullets and at the line
-            var sx = tx - B.x, sy = ty - B.y, L2 = sx * sx + sy * sy;
-            if (L2 > 1) {
-                var f = ((p.x - B.x) * sx + (p.y - B.y) * sy) / L2;
-                var lowNear = f > 0.03 && f < 0.18;                    // just out of his hand
-                var lowFar = bullet && f > 0.7 && f < 0.95;             // a bullet coming in flat
-                if (lowNear || lowFar) { var ld = hyp(p.x - (B.x + sx * f), p.y - (B.y + sy * f)); if (ld < 22) lane = Math.max(lane, 26 - ld); }
-            }
         });
         if (near >= 2) o -= 10;                                       // two men around him: that's a pick waiting to happen
-        if (D2 > maxD) o -= 200;
-        if (!forwardOk(tx - B.x, ty - B.y)) o -= 500;
-        return { x: tx, y: ty, open: o - lane, deep: (tx - los()) * dir() / YD, T: T, bullet: bullet, r: r };
+        var sim = simThrow(B, tx, ty, nt, bullet, r);
+        return { x: tx, y: ty, open: o, deep: deep, T: T, bullet: bullet, r: r, safe: sim.safe, lane: sim.margin };
+    }
+    /* a bullet gets there first, a touch pass goes over the man underneath: take whichever one is safe */
+    function passTo(r) {
+        var B = ball(), D0 = hyp(r.x - B.x, r.y - B.y), blind = E.qb && E.qb.blind;
+        var c = [variant(r, false)];
+        if (D0 < 420) c.push(variant(r, true));
+        c.forEach(function (o) { o.score = o.open + (o.safe || blind ? 0 : -160) + (o.bullet ? 5 : 0) + clamp(o.lane || 0, -10, 12) * 0.4; });
+        c.sort(function (a, b) { return b.score - a.score; });
+        var best = c[0]; best.open = best.score; return best;
     }
     function pressure() {
         var Q = qb(), best = 999;
@@ -520,8 +574,8 @@
     function gauss() { return (Math.random() + Math.random() + Math.random() + Math.random() - 2) * 1.73; }
     function aimMiss(o) {
         var B = ball(), q = E.qb || {}, skl = q.skl || 5, pr = pressure().p;
-        var dif = clamp(+(E.g && E.g._3Q) || 2, 0, 4), D = hyp(o.x - B.x, o.y - B.y);
-        var sd = (3 + (10 - skl) * 1.1 + pr * 9) * (0.55 + D / 700) * (1.25 - dif * 0.12);
+        var dl = E.dl === undefined ? 0.4 : E.dl, D = hyp(o.x - B.x, o.y - B.y);
+        var sd = (3 + (10 - skl) * 1.1 + pr * 9) * (0.55 + D / 700) * (1.7 - 1.2 * dl);
         var ux = (o.x - B.x) / (D || 1), uy = (o.y - B.y) / (D || 1), side = gauss() * sd, along = gauss() * sd * 0.7;
         return { x: o.x - uy * side + ux * along, y: o.y + ux * side + uy * along, bullet: o.bullet, r: o.r, open: o.open, deep: o.deep, T: o.T };
     }
@@ -573,7 +627,9 @@
             lr.quick = plan.quick; q.readIdx = 0;
             say("read " + lr.saw + (lr.quick ? " quick" : "") + " first " + lr.first);
         }
-        var R = of().filter(eligible).map(passTo);
+        var fresh = !q.R || now() - q.lastEval >= 80;
+        var R = fresh ? of().filter(eligible).map(passTo) : q.R.filter(function (o) { return eligible(o.r); });
+        if (fresh) q.lastEval = now();
         if (!R.length) { eyesOn(Q.x + dir() * 200, Q.y); return; }
         if (plan) {                                                   // his progression, in the order he planned
             var pos = {}; plan.order.forEach(function (id, i) { pos[id] = i; });
@@ -582,7 +638,8 @@
             var want = E.off.intent === "deep" ? 15 : (E.off.intent === "quick" ? 4 : 9);
             R.sort(function (a, b) { return Math.abs(a.deep - want) - Math.abs(b.deep - want); });
         }
-        var step = plan && plan.quick ? 0.32 - q.skl * 0.01 : 0.5 - q.skl * 0.02;
+        q.R = R;
+        var step = (plan && plan.quick ? 0.32 - q.skl * 0.01 : 0.5 - q.skl * 0.02) * (q.slow || 1);
         var tr = t - q.dropT, cur = R[Math.min(R.length - 1, Math.max(0, Math.floor(Math.max(0, tr) / step)))];
         // his eyes: a good QB looks the safety off first, then comes back to his first read
         if (t < q.dropT) {
@@ -591,10 +648,17 @@
             return;
         }
         eyesOn(cur.x, cur.y);
-        if (now() - q.lastEval < 80) return;
-        q.lastEval = now();
+        if (!fresh) return;
         var pr = pressure();
-        var thr = 26 + q.skl * 0.8 - pr.p * 18 - Math.min(18, tr * 7);     // how open is open enough: shrinks as the play ages or the rush gets home
+        // open grass in front and his reads are covered: tuck it and run, like a player would
+        if (tr > 0.9 && !q.ranCheck) {
+            var lane = openLane(Q), spd0 = Q.rbE ? Q.rbE[4] : 5;
+            if (lane > 7 && spd0 >= 5 && R.every(function (o) { return o.open < thrBase(q, pr, tr); }) && chance(0.15 + spd0 * 0.05)) {
+                A.down = false; q.mode = "run"; try { _it1(B, B, true); } catch (x) { } say("scramble: open lane " + lane.toFixed(0) + " yd"); return;
+            }
+            if (tr > 1.6) q.ranCheck = true;
+        }
+        var thr = thrBase(q, pr, tr);
         if (plan && plan.quick) thr -= 8;                             // quick game: ball out on rhythm
         var readN = Math.min(R.length, 1 + Math.floor(Math.max(0, tr) / step));
         for (var i = 0; i < readN; i++) {
@@ -613,26 +677,57 @@
         }
         if (tr > 2.8) { if (best.open > -4) { aimAt(best); say("late " + Math.round(best.open)); } else throwAway(); }
     }
-    /* the CPU ball carrier: cut away from tacklers with the same W/S the engine gives you */
+    function thrBase(q, pr, tr) { return 26 + q.skl * 0.8 - pr.p * 18 - Math.min(18, tr * 7); }   // how open is open enough: shrinks as the play ages or the rush gets home
+    /* how many yards of daylight are in front of him (nobody within reach of the lane) */
+    function openLane(P) {
+        var d = dir(), best = 0;
+        [-50, 0, 50].forEach(function (oy) {
+            var y = clamp(P.y + oy, TOP + 15, BOT - 15), free = 20;
+            df().forEach(function (p) {
+                if (+p._vv1 > 0 || +p._wu1 === 4) return;
+                var ahead = (p.x - P.x) * d; if (ahead < -10) return;
+                var lat = Math.abs(p.y - y), yd = Math.max(0, ahead) / YD;
+                if (lat < 26 + ahead * 0.25) free = Math.min(free, yd);
+            });
+            best = Math.max(best, free);
+        });
+        return best;
+    }
+    /* the CPU ball carrier, played like you'd play him: juke (W/S) when a tackler closes, stutter (back) when one comes square,
+       dive (forward) for the marker or the goal line. The engine reads a tap, not a hold, and each juke tires him a little */
     function runnerAI() {
         var B = ball(); if (!B) return;
         var car = byId(+B._J71);
-        A.keys = {};
-        if (!car || !car._K71 || (role(car) === 1 && E.qb && E.qb.mode !== "run")) return;
-        var d = dir(), th = null, td = 60;
+        A.keys = {};                                                  // a tap lasts one frame
+        if (!car || !car._K71 || role(car) === 1) return;             // the QB can't juke in this game: he just runs
+        var d = dir(), t = now(), skl = car.rbE ? car.rbE[3] : 5, dl = E.dl === undefined ? 0.4 : E.dl;
+        var H = +car._H71 || d, fwd = H > 0 ? 68 : 65, back = H > 0 ? 65 : 68;
+        var th = null, td = 1e9, close = 0;
         df().forEach(function (p) {
             if (+p._vv1 > 0 || +p._wu1 === 4) return;
-            var ahead = (p.x - car.x) * d; if (ahead < -6) return;
-            var dd = hyp(p.x - car.x, p.y - car.y); if (dd < td) { td = dd; th = p; }
+            var ahead = (p.x - car.x) * d; if (ahead < -12) return;
+            var dd = hyp(p.x - car.x, p.y - car.y); if (dd < 30) close++;
+            if (dd < td) { td = dd; th = p; }
         });
-        var t = now();
-        if (t < (E.cutUntil || 0)) { A.keys[E.cutKey] = true; return; }
-        var skl = car.rbE ? car.rbE[3] : 5;
-        if (th && td < 46 && t > (E.cutCd || 0)) {
-            E.cutCd = t + 700;
-            if (chance(0.35 + skl * 0.04)) { E.cutKey = th.y > car.y ? 87 : 83; E.cutUntil = t + 200; A.keys[E.cutKey] = true; return; }
+        if (t < (E.runCd || 0)) return;
+        var toLine = ((+E.c._Wg1 || 0) - car.x) * d / YD, toGoal = ((d > 0 ? 2300 : 300) - car.x) * d / YD;
+        // dive: for the sticks or the goal line, or when the tackle's coming anyway
+        if (th && td < 26 && ((toLine > 0 && toLine < 2.2) || (toGoal > 0 && toGoal < 2.6) || close >= 2) && chance(0.45 + dl * 0.45)) {
+            A.keys[fwd] = true; E.runCd = t + 1500; say("dive"); return;
         }
-        if (car.y < TOP + 22) A.keys[83] = true; else if (car.y > BOT - 22) A.keys[87] = true;
+        // stutter: a man coming square at him, stop for a beat and let him fly by
+        if (th && td < 34 && Math.abs(th.y - car.y) < 14 && (th.x - car.x) * d > 8 && chance(0.12 + 0.25 * dl)) {
+            A.keys[back] = true; E.runCd = t + 900; say("stutter"); return;
+        }
+        // juke: side-step away from the closest tackler, if he still has some juke left
+        E.jk = E.jk || {};
+        var vt = velOf(th || car), vc = velOf(car), closing = th ? -(((th.x - car.x) * (vt.x - vc.x) + (th.y - car.y) * (vt.y - vc.y)) / (td || 1)) : 0;
+        if (th && td < 42 && closing > 1 && (E.jk[car.id] || 0) < 3 && !(+car._HA1 < 1.0)) {   // a tackler closing in: two or three jukes a carry, like you'd do
+            E.runCd = t + 300;
+            if (chance((0.3 + skl * 0.05) * (0.6 + 0.6 * dl))) { E.jk[car.id] = (E.jk[car.id] || 0) + 1; A.keys[th.y > car.y ? 87 : 83] = true; E.runCd = t + 750; say("juke"); return; }
+        }
+        // the sideline: cut back in
+        if (car.y < TOP + 22) { A.keys[83] = true; E.runCd = t + 400; } else if (car.y > BOT - 22) { A.keys[87] = true; E.runCd = t + 400; }
     }
 
     /* ======================================================================
@@ -673,7 +768,11 @@
         var B = ball(); if (!B) return;
         var st = +B._qA;
         if (p.id === E.userId) { userSteer(p, st); return; }
-        if (p._K71) return;
+        var dl = E.dl === undefined ? 0.4 : E.dl;
+        if (p._K71) {                                                 // the CPU's backs and receivers: a step slower on the easier levels
+            var rr = role(p); if (E.phase === "live" && rr >= 2 && rr <= 4 && +p._G71 > 0) p._G71 = +p._G71 * (0.9 + 0.1 * dl);
+            return;
+        }
         if (E.phase === "call" || E.phase === "pick") { p._G71 = 0; return; }
         if (E.phase !== "live") return;
         var a = E.assign[p.id];
@@ -694,7 +793,7 @@
                     var dd = hyp(r.x - lx, (r.y - ly) * 1.2); if (dd > R + 30) return;
                     var sc = -dd + depth(r) * (a.deep ? 9 : 2); if (sc > bs) { bs = sc; best = r; }
                 });
-                if (!best || (now() - E.snapT) < 350) { tx = lx; ty = ly; break; }
+                if (!best || (now() - E.snapT) < 230 + 260 * dl) { tx = lx; ty = ly; break; }          // your zone defenders see the route sooner on easier levels
                 if (a.deep) { tx = los() + d * Math.max(a.dx, depth(best) + 4) * YD; ty = ly + (best.y - ly) * 0.65; }
                 else {
                     tx = best.x - d * 10; ty = best.y + ((Q ? Q.y : by) - best.y) * 0.12;
@@ -705,7 +804,7 @@
         }
         var dist = hyp(tx - p.x, ty - p.y);
         if (dist < 3) { p._G71 = 0; return; }
-        p._G71 = sp * clamp(dist / 14, 0.25, 1);
+        p._G71 = sp * clamp(dist / 14, 0.25, 1) * (1 - 0.07 * dl);   // and are a touch quicker to the spot
         p._I71 = _R71(p.x, p.y, tx, ty);
     }
 
@@ -871,16 +970,16 @@
         var s =
             "#rb-def{position:fixed;inset:0;z-index:60;pointer-events:none;display:flex;align-items:center;justify-content:center;color:#fff;font-family:" + C + ";user-select:none;-webkit-user-select:none}" +
             "#rb-def .st{position:relative;width:960px;height:540px;flex:none}" +
-            "#rb-def .bn{position:absolute;left:50%;top:62px;transform:translateX(-50%) skewX(-10deg);min-width:260px;padding:8px 28px 9px;text-align:center;" +
+            "#rb-def .bn{position:absolute;left:50%;top:20px;transform:translateX(-50%) skewX(-10deg);min-width:260px;padding:8px 28px 9px;text-align:center;" +
             "background:linear-gradient(180deg,rgba(13,20,38,.92),rgba(6,10,20,.92));border-left:4px solid #e1263c;box-shadow:0 10px 28px rgba(0,0,0,.5);opacity:0;transition:opacity .2s}" +
             "#rb-def .bn.on{opacity:1}#rb-def .bn b{display:block;font-family:" + F + ";font-weight:normal;font-size:26px;letter-spacing:1px;transform:skewX(10deg)}" +
             "#rb-def .bn i{display:block;font-style:normal;font-size:13px;letter-spacing:3px;color:#c9d3e6;transform:skewX(10deg)}" +
             "#rb-def .hint{position:absolute;left:50%;bottom:74px;transform:translateX(-50%);padding:7px 18px;font-size:14px;letter-spacing:2.5px;background:rgba(5,9,18,.82);" +
             "border:1px solid rgba(255,255,255,.18);white-space:nowrap;opacity:0;transition:opacity .2s}#rb-def .hint.on{opacity:1}" +
             "#rb-def .hint em{font-style:normal;color:#ff6b6b}#rb-def .hint u{text-decoration:none;color:#6fb0ff}" +
-            "#rb-def .pc{position:absolute;left:24px;right:24px;bottom:14px;height:300px;pointer-events:auto;background:linear-gradient(170deg,rgba(17,26,46,.95),rgba(7,11,22,.96) 70%);" +
-            "border:1px solid rgba(255,255,255,.14);box-shadow:0 20px 50px rgba(0,0,0,.6);transform:translateY(330px);transition:transform .28s cubic-bezier(.2,.8,.2,1)}" +
-            "#rb-def .pc.on{transform:none}#rb-def .pc::before{content:'';position:absolute;left:0;top:0;right:0;height:4px;background:linear-gradient(90deg,#1f5bff,#e1263c,#e9a40c)}" +
+            "#rb-def .pc{position:absolute;left:24px;right:24px;bottom:122px;height:300px;pointer-events:auto;background:linear-gradient(170deg,rgba(17,26,46,.95),rgba(7,11,22,.96) 70%);" +
+            "border:1px solid rgba(255,255,255,.14);box-shadow:0 20px 50px rgba(0,0,0,.6);transform:translateY(470px);opacity:0;transition:transform .28s cubic-bezier(.2,.8,.2,1),opacity .2s}" +
+            "#rb-def .pc.on{transform:none;opacity:1}#rb-def .pc::before{content:'';position:absolute;left:0;top:0;right:0;height:4px;background:linear-gradient(90deg,#1f5bff,#e1263c,#e9a40c)}" +
             "#rb-def .hd{position:absolute;left:20px;right:20px;top:14px;height:30px;display:flex;align-items:center;gap:12px}" +
             "#rb-def .hd .tag{padding:3px 12px;font-size:12px;letter-spacing:3px;background:#e1263c;transform:skewX(-12deg)}#rb-def .hd .tag i{display:inline-block;font-style:normal;transform:skewX(12deg)}" +
             "#rb-def .hd b{font-family:" + F + ";font-weight:normal;font-size:22px;letter-spacing:.5px}" +
@@ -1002,6 +1101,7 @@
         if (!E.on || dm !== E.c) return ov11(dm, em, mm);
         var c = dm;
         if (c._Mo == c._No) { engStop("your ball"); return ov11(dm, em, mm); }
+        if (+c._Oo !== 4 && +c._Oo < 5 && clockKick()) { engStop("clock: fg"); c._qA = 1; c._3C = 6; o1E1(c, c); uiBanner("FIELD GOAL", "TIME'S RUNNING OUT", 1.4); return; }
         if (+c._Oo === 4) {
             var dec = fourthDown();
             if (dec !== "go") { engStop("4th down: " + dec); c._qA = 1; c._3C = dec === "fg" ? 6 : 5; o1E1(c, c); return; }
@@ -1055,7 +1155,7 @@
     var obL1 = W._bL1, oxK1 = W._xK1, osS1 = W._sS1;
     if (typeof osS1 === "function") W._sS1 = function (dm, em) { if (E.on && dm && dm._K71) return; return osS1(dm, em); };   // their QB/handoff circles
     if (typeof obL1 === "function") W._bL1 = function (dm, em) { if (E.on) return; return obL1(dm, em); };
-    if (typeof oxK1 === "function") W._xK1 = function (dm, em) { if (E.on) return; return oxK1(dm, em); };
+    /* the HUD (scorebug, kick tag, ball carrier's name) stays up on defense: the CPU's players are real now */
     E._route = function () { return of().filter(eligible).map(function (r) { var P = routeOf(r); return { role: role(r), at: [Math.round(r.x), Math.round(r.y)], o: [r._4z1, r._5z1], Zs: r._Zs1, J: r._Jz1, pts: P && P.map(function (p) { return [Math.round((p.x - los()) * dir() / YD), Math.round(p.y)]; }) }; }); };
     E._dbg = function () { try { return { R: of().filter(eligible).map(function (r) { var o = passTo(r); return { role: role(r), open: Math.round(o.open), deep: Math.round(o.deep), T: +o.T.toFixed(2), bullet: o.bullet, x: Math.round(o.x), y: Math.round(o.y), rx: Math.round(r.x), ry: Math.round(r.y) }; }), pr: pressure(), dir: dir(), los: los() }; } catch (x) { return { err: String(x) }; } };
     console.log("[RB mod] playable defense (engine) ready");
