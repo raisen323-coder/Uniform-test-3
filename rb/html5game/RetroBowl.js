@@ -2518,7 +2518,7 @@ function rbWeatherForce(dm) {
    purple-red stands and sidelines over a warm, olive field. Players and the scorebug are never tinted. */
 var RB_LIGHT = { cur: "day", px: -1 };
 var RB_LIGHT_LOOK = {                  // band: [colour laid over it (r, g, b), strength 0-1]; lights: [colour, strength]
-    night:   { stands: [[70, 80, 105], 0.4], side: [[25, 30, 60], 0.45],   field: [[70, 80, 105], 0.4],   lights: [[235, 240, 255], 1] },   // crowd in the same tone as the field, bright lights
+    night:   { stands: [[70, 80, 105], 0.4], side: [[25, 30, 60], 0.45],   field: [[236, 243, 255], 0.2], pools: [[255, 255, 255], 0.16], lights: [[235, 240, 255], 1] },   // dark crowd, the field lit up bright white by the lights
     evening: { stands: [[40, 30, 90], 0.58], side: [[105, 40, 115], 0.5],  field: [[150, 95, 120], 0.45], lights: [[255, 214, 224], 0.5] }
 };
 RB_LIGHT_LOOK.afternoon = RB_LIGHT_LOOK.night;                // Afternoon looks like Night
@@ -2589,7 +2589,28 @@ function rbLightOn(dm) { return !!RB_LIGHT_LOOK[RB_LIGHT.cur] && !(dm._tb2 >= 6)
 function rbLightField(dm) {
     var L = RB_LIGHT_LOOK[RB_LIGHT.cur];
     if (!L || dm._tb2 >= 6) return;
-    try { rbLightRect(dm, -400, 126, 3400, 346, L.field); } catch (err) {}
+    try { rbLightRect(dm, -400, 126, 3400, 346, L.field); rbLightPools(dm, L); } catch (err) {}
+}
+/* Pools of light on the grass under each light tower: big soft white glows that overlap, so the
+   whole field looks lit from above, a little brighter under the lights. */
+function rbLightPool() {
+    if (RB_LIGHT.pool !== undefined) return RB_LIGHT.pool;
+    try {
+        var cv = document.createElement("canvas");
+        cv.width = cv.height = 256;
+        var c = cv.getContext("2d"), gr = c.createRadialGradient(128, 128, 0, 128, 128, 128);
+        gr.addColorStop(0, "rgba(255,255,255,1)"); gr.addColorStop(0.45, "rgba(255,255,255,0.7)");
+        gr.addColorStop(0.75, "rgba(255,255,255,0.25)"); gr.addColorStop(1, "rgba(255,255,255,0)");
+        c.fillStyle = gr; c.fillRect(0, 0, 256, 256);
+        return (RB_LIGHT.pool = rbSpriteFromCanvas(cv, "rb_light_pool"));
+    } catch (err) { return (RB_LIGHT.pool = -1); }
+}
+function rbLightPools(dm, L) {
+    if (!L.pools) return;
+    var spr = rbLightPool(); if (spr < 0) return;
+    var k = L.pools[0], col = (k[2] << 16) | (k[1] << 8) | k[0];
+    for (var i = 0; i < RB_LIGHT_CONES.length; i++)
+        _9s(dm, spr, 0, RB_LIGHT_CONES[i][0], 300, 2.5, 1.35, 0, col, L.pools[1] * (RB_LIGHT_CONES[i][1] ? 1 : 0.75));
 }
 function rbLightFrame(room) {}                             // (the old screen-wide tint is gone)
 

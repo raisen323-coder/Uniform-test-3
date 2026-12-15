@@ -145,13 +145,14 @@
     }
     function engStart(c) {
         var g = _Jm(c, c, 92);
-        E.c = c; E.g = g; E.userDir = c._uW; c._uW = -c._uW;      // the engine sets plays up for the team going this way
-        E.lastRead = null;
-        var offI = c._Mo ? 1 : 0;
-        E.offI = offI; E.defI = offI ? 0 : 1;
-        E.offUid = teamUid(c, offI); E.defUid = teamUid(c, E.defI);
-        E.offName = teamName(c, offI); E.defName = teamName(c, E.defI);
-        E.offR = rosterFor(E.offUid, g); E.defR = rosterFor(E.defUid, g);
+        // everything that could fail happens first; the field direction is only flipped once it's all in place
+        var offI = c._Mo ? 1 : 0, defI = offI ? 0 : 1;
+        var offUid = teamUid(c, offI), defUid = teamUid(c, defI);
+        var offName = teamName(c, offI), defName = teamName(c, defI);
+        var offR = rosterFor(offUid, g), defR = rosterFor(defUid, g);
+        E.c = c; E.g = g; E.lastRead = null;
+        E.offI = offI; E.defI = defI; E.offUid = offUid; E.defUid = defUid; E.offName = offName; E.defName = defName; E.offR = offR; E.defR = defR;
+        E.userDir = c._uW; c._uW = -c._uW; E.flipped = c;            // the engine sets plays up for the team going this way
         E.on = true; E.phase = "setup";
         c._mE1 = "";
         c._qA = 2;                                                   // a live play, the same way your own drives start
@@ -160,9 +161,11 @@
         say("start " + E.offName + " at " + c._r11);
         return true;
     }
+    /* if a drive ever ends without the direction being put back, put it back (otherwise the field plays mirrored) */
+    function unflip() { if (E.flipped) { try { E.flipped._uW = E.userDir; } catch (x) { } E.flipped = null; say("direction restored"); } }
     function engStop(why) {
-        if (!E.on) return;
-        E.c._uW = E.userDir;
+        if (!E.on) { unflip(); return; }
+        E.c._uW = E.userDir; E.flipped = null;
         E.on = false; E.phase = ""; E.userId = -4;
         inputClear(); uiHide();
         say("stop: " + why);
@@ -890,7 +893,7 @@
         var c = L && L[0];
         if (c === E.c && c._Mo != c._No) return true;
         E.on = false; E.phase = ""; E.userId = -4; inputClear(); uiHide();
-        if (c === E.c) { try { c._uW = E.userDir; } catch (x) { } }
+        if (c === E.c) { try { c._uW = E.userDir; } catch (x) { } E.flipped = null; }
         say("reset: drive no longer live");
         return false;
     }
@@ -1091,13 +1094,15 @@
     W._1E1 = function (dm, em) {
         if (E.on && dm !== E.c) alive();                                       // a different match: forget the old drive
         if (E.on && dm === E.c && dm._qA != 2) engStop("drive flow");          // score, quarter, punt...: your direction back
+        if (!E.on && E.flipped) unflip();
         if (!E.on && dm && dm._3C == 3 && dm._Mo != dm._No && dm._aE1 !== E.simDrive && enabled(dm)) {
-            try { if (engStart(dm)) return; } catch (err) { fail(err); E.on = false; }
+            try { if (engStart(dm)) return; } catch (err) { fail(err); E.on = false; unflip(); uiHide(); }
         }
         return o1E1(dm, em);
     };
     W._v11 = function (dm, em, mm) {
         if (E.on && dm !== E.c) alive();
+        if (!E.on && E.flipped) unflip();
         if (!E.on || dm !== E.c) return ov11(dm, em, mm);
         var c = dm;
         if (c._Mo == c._No) { engStop("your ball"); return ov11(dm, em, mm); }
@@ -1110,7 +1115,7 @@
         var g = E.g, of1 = g._of1;
         g._of1 = of1 ? 0 : 1;                                        // their colours on the offense, yours on defense
         try { ov11(dm, em, true); } finally { g._of1 = of1; }
-        if (E.on && insts(105).length) { try { setupPlay(); } catch (err) { fail(err); } }
+        if (E.on && insts(105).length) { try { setupPlay(); } catch (err) { fail(err); try { simRest(); } catch (x) { unflip(); } } }   // can't set the play up: simulate the rest of the drive rather than get stuck
     };
     W._pG1 = function (dm, em) {
         if (E.on && dm === E.c) { try { frame(); } catch (err) { fail(err); } }
