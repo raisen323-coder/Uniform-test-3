@@ -138,11 +138,14 @@
     /* ======================================================================
        Drive start / stop
        ====================================================================== */
+    /* CPU vs CPU (Exhibition): both teams are played by the AI, live, and you just watch */
+    function watchOn() { try { return typeof RB_EX !== "undefined" && RB_EX.on && !!RB_EX.cvc; } catch (x) { return false; } }
     function enabled(c) {
         try {
             var g = _Jm(c, c, 92);
             if (g._LF) return false;                                 // practice
             if (_4C(c, c)) return false;                             // the game is simming everything
+            if (watchOn()) return true;
             if (_5n(c._My[c._Mo ? 1 : 0], "uid") == g._Er) return false;
             var cur = (typeof rbSetCur === "function") ? rbSetCur() : {};
             return cur.def !== false;
@@ -162,7 +165,7 @@
         c._mE1 = "";
         c._qA = 2;                                                   // a live play, the same way your own drives start
         installView();
-        ui(); uiBanner(E.offName.toUpperCase() + " BALL", "YOUR DEFENSE IS UP", 1.8);
+        ui(); uiBanner(E.offName.toUpperCase() + " BALL", watchOn() ? "CPU VS CPU" : "YOUR DEFENSE IS UP", 1.8);
         say("start " + E.offName + " at " + c._r11);
         return true;
     }
@@ -174,6 +177,29 @@
         E.on = false; E.phase = ""; E.userId = -4;
         inputClear(); uiHide();
         say("stop: " + why);
+    }
+    /* CPU vs CPU: your side's offense, played by the same AI as the CPU's (the defense is the game's own) */
+    function aoBegin(c) {
+        var g = _Jm(c, c, 92), offI = c._Mo ? 1 : 0, defI = offI ? 0 : 1;
+        var offUid = teamUid(c, offI), offR = rosterFor(offUid, g);
+        E.c = c; E.g = g; E.offI = offI; E.defI = defI; E.offUid = offUid; E.defUid = teamUid(c, defI);
+        E.offName = teamName(c, offI); E.defName = teamName(c, defI); E.offR = offR;
+        E.ao = true;
+    }
+    function aoEnd(why) { if (!E.ao) return; E.ao = false; E.phase = ""; inputClear(); say("ao stop: " + why); }
+    function aoSetup() {
+        var c = E.c;
+        E.phase = "aopre"; E.t0 = now(); E.userId = -4; E.snapT = 0; E.qb = null; E.assign = {}; E.prev = {}; E.vel = {};
+        E.dl = diffLevel(); E.jk = {}; E.lastRead = null;
+        inputClear();
+        var O = of().sort(function (a, b) { return a.y - b.y; });
+        var qbE = pickPos(E.offR, 1, 1)[0], rbE = pickPos(E.offR, 2, 1)[0], teE = pickPos(E.offR, 3, 1)[0];
+        var wrE = pickPos(E.offR, 4, 3), olE = pickPos(E.offR, 5, 6), wi = 0, oi = 0;
+        O.forEach(function (p) {                                      // their names and faces are already the game's own; the AI just needs their ratings
+            var r = role(p), e = r === 1 ? qbE : r === 2 ? rbE : r === 3 ? teE : r === 4 ? wrE[wi++ % 3] : olE[oi++ % 6];
+            p.rbE = e; p.rbStar = r <= 4 && rating(e) >= 9;
+        });
+        E.down = +c._Oo; E.togo = +c._ky; E.spot = +c._r11;
     }
     function clearPlay() {                                           // take the play's players and ball off the field
         [102, 103, 105, 106].forEach(function (o) { insts(o).forEach(function (p) { try { _wz(p); } catch (x) { } }); });
@@ -389,19 +415,22 @@
     function doSnap() {
         var c = E.c, B = ball(), s = slots();
         if (!B || !s.QB) return;
+        var ao = !!E.ao;
         E.read = readLook();
-        var real = DMAP[E.call.play].look;
-        E.fooled = E.call.dis !== "none" && (E.read.blitz !== !!real.blitz || E.read.hi !== real.hi);
+        var real = ao ? null : DMAP[E.call.play].look;
+        E.fooled = !ao && E.call.dis !== "none" && (E.read.blitz !== !!real.blitz || E.read.hi !== real.hi);
         E.off = chooseOffense();
         var qs = s.QB.rbE ? s.QB.rbE[3] : 5;
         E.audible = "";
         if (E.read.blitz && !E.off.run && E.off.intent !== "quick" && chance(0.3 + qs * 0.05)) { E.off.intent = "quick"; E.audible = "HOT ROUTE"; }
         else if (E.read.blitz && E.off.run && chance(0.15 + qs * 0.03)) { E.off.run = false; E.off.intent = "quick"; E.audible = "AUDIBLE"; }
         else if (!E.read.blitz && E.read.hi === 2 && !E.off.run && +c._ky <= 3 && chance(0.25)) { E.off.run = true; E.audible = "AUDIBLE: RUN"; }
-        var T = E.tend, dp = DMAP[E.call.play];
-        T.calls++; if (dp.t === "BLITZ") T.blitz++; if (dp.t === "MAN" || E.call.play === "c0" || E.call.play === "nb") T.man++;
-        E.lastCall = JSON.parse(JSON.stringify(E.call));
-        assignDefense();
+        if (!ao) {
+            var T = E.tend, dp = DMAP[E.call.play];
+            T.calls++; if (dp.t === "BLITZ") T.blitz++; if (dp.t === "MAN" || E.call.play === "c0" || E.call.play === "nb") T.man++;
+            E.lastCall = JSON.parse(JSON.stringify(E.call));
+            assignDefense();
+        } else E.assign = {};
         // the "touch": on the back for a handoff, anywhere else to start the pass
         var target = E.off.run && s.RB ? s.RB : B;
         A.wx = target.x; A.wy = target.y; A.sx = 240; A.sy = 135; A.down = true; A.press = 2;
@@ -422,14 +451,15 @@
             E.qb.sees = !E.fooled || chance(clamp(0.1 + qs * 0.06 + (dl - 0.4) * 0.5, 0.05, 0.95));
             E.lastRead = { qb: nameOf(s.QB), saw: COVN[pc], quick: quick, first: first ? nameOf(first.r) + " (" + first.I.name + ")" : "", hot: false, fooled: false, seen: false };
         }
-        if (E.audible) uiBanner(E.audible, "", 1);
+        if (E.audible && !watchOn()) uiBanner(E.audible, "", 1);
         E.snaps = (E.snaps || 0) + 1;
-        if (E.snaps <= 3) {
+        if (watchOn()) uiHint("");
+        else if (E.snaps <= 3) {
             var touch = W.matchMedia && W.matchMedia("(pointer: coarse)").matches;
             uiHint(touch ? "HOLD AND DRAG TO RUN · TAP A TEAMMATE TO SWITCH" : "<em>WASD</em> MOVE · <em>E</em> OR <em>SPACE</em> SWITCH TO THE MAN NEAREST THE BALL");
             clearTimeout(E.hintT); E.hintT = setTimeout(function () { uiHint(""); }, 3200);
         } else uiHint("");
-        say("snap: " + (E.off.run ? "run" : "pass " + E.off.intent) + " vs " + E.call.play + "/" + E.call.dis + (E.fooled ? " (fooled)" : ""));
+        say((ao ? "ao " : "") + "snap: " + (E.off.run ? "run" : "pass " + E.off.intent) + (ao ? "" : " vs " + E.call.play + "/" + E.call.dis) + (E.fooled ? " (fooled)" : ""));
     }
 
     /* ======================================================================
@@ -800,8 +830,13 @@
         });
         if (A.press > 0) A.press--;
         switch (E.phase) {
-            case "call": if (E.auto) { E.call.play = E.forcePlay || E.coach || coachCall(); E.call.dis = DISG[(Math.random() * 4) | 0][0]; callDone(); } break;
+            case "call":
+                if (E.auto) { E.call.play = E.forcePlay || E.coach || coachCall(); E.call.dis = DISG[(Math.random() * 4) | 0][0]; callDone(); }
+                else if (watchOn() && now() - E.t0 > 500) { E.call.play = E.coach || coachCall(); E.call.dis = chance(0.25) ? DISG[1 + ((Math.random() * 3) | 0)][0] : "none"; callDone(); }
+                break;
+            case "aopre": if (now() - E.t0 > 700) doSnap(); break;
             case "pick":
+                if (watchOn()) { if (now() - E.t0 > 650) doSnap(); break; }
                 if (E.auto && E.userId < 0) pickUser(slots().MLB);
                 if (E.userId > 0 && now() - E.pickT > 700) doSnap();
                 else if (E.userId < 0 && now() - E.t0 > 12000) pickUser(slots().MLB);
@@ -811,7 +846,8 @@
                     var Bf = ball();
                     if (Bf && +Bf._qA === 3) { try { var m = _Jm(E.c, E.c, 106), D = df().sort(function (a, b) { return hyp(a.x - m._j81, a.y - m._k81) - hyp(b.x - m._j81, b.y - m._k81); })[0]; if (D) { D.x = m._j81; D.y = m._k81; E.debug.forced = (E.debug.forced || 0) + 1; } } catch (x) { } }
                 }
-                if (E.c._Mo == E.c._No) { A.down = false; A.keys = {}; break; }     // turnover: the ball is yours
+                if (E.on && E.c._Mo == E.c._No) { A.down = false; A.keys = {}; break; }     // turnover: the ball is yours
+                if (E.ao && E.c._Mo != E.c._No) { A.down = false; A.keys = {}; break; }
                 qbAI(); runnerAI();
                 break;
         }
@@ -898,7 +934,7 @@
         return best;
     }
     W.addEventListener("keydown", function (e) {
-        if (!E.on) return;
+        if (!E.on || watchOn()) return;
         var k = (e.key || "").toLowerCase();
         var set = document.getElementById("rb-set");
         if (set && set.style.display === "flex") return;
@@ -919,7 +955,7 @@
     W.addEventListener("keyup", function (e) { K[(e.key || "").toLowerCase()] = false; }, true);
     W.addEventListener("blur", function () { K = {}; PTR.down = false; });
     W.addEventListener("pointerdown", function (e) {
-        if (!E.on || (e.target.closest && e.target.closest("#rb-def .pc, #rb-set, #rb-hit"))) return;
+        if (!E.on || watchOn() || (e.target.closest && e.target.closest("#rb-def .pc, #rb-set, #rb-hit"))) return;
         if (E.phase !== "pick" && E.phase !== "live") return;
         var w = toWorld(e.clientX, e.clientY);
         PTR.down = true; PTR.sx = e.clientX; PTR.sy = e.clientY; PTR.t0 = Date.now(); PTR.moveOk = true; PTR.x0 = e.clientX; PTR.y0 = e.clientY;
@@ -940,16 +976,17 @@
        The engine reads its inputs from the CPU's "player" during its drive
        ====================================================================== */
     function alive() {                                              // the match this drive belongs to is still running
-        if (!E.on) return false;
+        if (!E.on && !E.ao) return false;
         var L; try { L = _Qm(99); } catch (x) { L = null; }
         var c = L && L[0];
-        if (c === E.c && c._Mo != c._No) return true;
+        if (c === E.c && (E.on ? c._Mo != c._No : c._Mo == c._No)) return true;
+        if (E.ao) { E.ao = false; E.phase = ""; inputClear(); say("reset: auto offense"); return false; }
         E.on = false; E.phase = ""; E.userId = -4; inputClear(); uiHide();
         if (c === E.c) { try { c._uW = E.userDir; } catch (x) { } E.flipped = null; }
         say("reset: drive no longer live");
         return false;
     }
-    function spoof() { return E.on && E.c && E.c._qA == 2 && E.phase !== "" && alive(); }
+    function spoof() { return (E.on || E.ao) && E.c && E.c._qA == 2 && E.phase !== "" && alive(); }
     function inputClear() { A.down = false; A.press = 0; A.keys = {}; A.sx = 240; A.sy = 135; }
     var o__w = W.__w, o_zB = W._zB, o_GA1 = W._GA1, o_ts1 = W._ts1, o_vs1 = W._vs1, o_Kw = W._Kw, o_Nw = W._Nw, o_rt1 = W._rt1, o_st1 = W._st1;
     W.__w = function (b) { if (!spoof()) return o__w(b); b = +b; return b === 0 ? (A.down ? 0 : 1) : (b === 1 && A.down ? 1 : 0); };
@@ -1102,6 +1139,7 @@
     }
     function uiCall() {
         ui();
+        if (watchOn()) { try { showLook(); } catch (x) { fail(x); } return; }   // CPU vs CPU: the coach calls it, nothing to show
         var call = E.call, h = "";
         var dd = ordinal(E.down) + " & " + (E.spot + E.togo >= 50 ? "GOAL" : E.togo);
         h += '<div class="hd"><div class="tag"><i>DEFENSE</i></div><b>' + dd + '</b><span>' + spotText(E.spot) + " · " + E.offName.toUpperCase() + " BALL</span>" +
@@ -1133,9 +1171,10 @@
     function callDone() {
         if (!E.on || E.phase !== "call") return;
         try { _AB(5, 1, false); } catch (x) { }
-        UI.pc.classList.remove("on");
+        if (UI) UI.pc.classList.remove("on");
         try { showLook(); } catch (x) { fail(x); }
         E.phase = "pick"; E.t0 = now(); E.pickT = 0; E.userId = -4;
+        if (watchOn()) return;
         var touch = W.matchMedia && W.matchMedia("(pointer: coarse)").matches;
         uiHint(touch ? "TAP A <u>DEFENDER</u> TO CONTROL HIM · HE TURNS <em>RED</em>"
                      : "CLICK A <u>DEFENDER</u> TO CONTROL HIM · <em>WASD</em> MOVE · <em>E</em> SWITCH");
@@ -1149,15 +1188,29 @@
     W._1E1 = function (dm, em) {
         if (E.on && dm !== E.c) alive();                                       // a different match: forget the old drive
         if (E.on && dm === E.c && dm._qA != 2) engStop("drive flow");          // score, quarter, punt...: your direction back
+        if (E.ao && dm === E.c && dm._qA != 2) aoEnd("drive flow");
         if (!E.on && E.flipped) unflip();
         if (!E.on && dm && dm._3C == 3 && dm._Mo != dm._No && dm._aE1 !== E.simDrive && enabled(dm)) {
             try { if (engStart(dm)) return; } catch (err) { fail(err); E.on = false; unflip(); uiHide(); }
+        }
+        if (watchOn() && dm && dm._3C == 1) {                                  // CPU vs CPU: kickoffs are simulated (nobody to return one)
+            var gk = _Jm(dm, em, 92), sok = gk._so; gk._so = true;
+            try { return o1E1(dm, em); } finally { gk._so = sok; }
         }
         return o1E1(dm, em);
     };
     W._v11 = function (dm, em, mm) {
         if (E.on && dm !== E.c) alive();
         if (!E.on && E.flipped) unflip();
+        if (dm && dm._Mo == dm._No && watchOn() && +dm._Oo >= 1 && +dm._Oo <= 4) {   // CPU vs CPU: your side's offense is the AI too
+            if (E.on) engStop("your side's ball");
+            try { aoBegin(dm); } catch (err) { fail(err); E.ao = false; return ov11(dm, em, mm); }
+            if (+dm._Oo !== 4 && clockKick()) { aoEnd("clock: fg"); dm._qA = 1; dm._3C = 6; o1E1(dm, dm); return; }
+            if (+dm._Oo === 4) { var d4 = fourthDown(); if (d4 !== "go") { aoEnd("4th down: " + d4); dm._qA = 1; dm._3C = d4 === "fg" ? 6 : 5; o1E1(dm, dm); return; } }
+            ov11(dm, em, true);
+            if (E.ao && insts(105).length) { try { aoSetup(); } catch (err) { fail(err); aoEnd("setup failed"); } }
+            return;
+        }
         if (!E.on || dm !== E.c) return ov11(dm, em, mm);
         var c = dm;
         if (c._Mo == c._No) { engStop("your ball"); return ov11(dm, em, mm); }
@@ -1173,7 +1226,7 @@
         if (E.on && insts(105).length) { try { setupPlay(); } catch (err) { fail(err); try { simRest(); } catch (x) { unflip(); } } }   // can't set the play up: simulate the rest of the drive rather than get stuck
     };
     W._pG1 = function (dm, em) {
-        if (E.on && dm === E.c) { try { frame(); } catch (err) { fail(err); } }
+        if ((E.on || E.ao) && dm === E.c) { try { frame(); } catch (err) { fail(err); } }
         return opG1(dm, em);
     };
     W._qA1 = function (dm, em) {
@@ -1203,21 +1256,41 @@
     /* a CPU touchdown in a live play: no "PAT or 2?" box for you; the game kicks its PAT the simulated way */
     var oqY = W._qY;
     if (typeof oqY === "function") W._qY = function (dm, em, mm) {
-        if (!E.on || !E.g || E.c._Mo == E.c._No) return oqY(dm, em, mm);
-        var g = E.g, so = g._so;
+        var w = watchOn();
+        if (!w && (!E.on || !E.g || E.c._Mo == E.c._No)) return oqY(dm, em, mm);
+        var g = E.g || _Jm(dm, em, 92), so = g._so;                   // the extra point is simulated (CPU vs CPU: for both sides)
         g._so = true;
         try { return oqY(dm, em, mm); } finally { g._so = so; say("play over: code " + mm); }
     };
     /* the CPU's catches and touchdowns aren't yours: no achievements during its drives */
     var o__B = W.__B;
-    if (typeof o__B === "function") W.__B = function (dm, em, id) { if (E.on && E.c && E.c._Mo != E.c._No) return; return o__B(dm, em, id); };
+    if (typeof o__B === "function") W.__B = function (dm, em, id) { if (watchOn() || (E.on && E.c && E.c._Mo != E.c._No)) return; return o__B(dm, em, id); };
     /* while the CPU has the ball: no route lines (that would give its play away) and no QB stat box */
     var obL1 = W._bL1, oxK1 = W._xK1, osS1 = W._sS1;
-    if (typeof osS1 === "function") W._sS1 = function (dm, em) { if (E.on && dm && dm._K71) return; return osS1(dm, em); };   // their QB/handoff circles
-    if (typeof obL1 === "function") W._bL1 = function (dm, em) { if (E.on) return; return obL1(dm, em); };
+    if (typeof osS1 === "function") W._sS1 = function (dm, em) { if ((E.on && dm && dm._K71) || E.ao) return; return osS1(dm, em); };   // their QB/handoff circles
+    if (typeof obL1 === "function") W._bL1 = function (dm, em) { if (E.on || E.ao || watchOn()) return; return obL1(dm, em); };
     /* the HUD (scorebug, kick tag, ball carrier's name) stays up on defense: the CPU's players are real now */
     E._coach = function () { return { call: coachCall(), prevent: needPrevent(), s: gameState() }; };
     E._route = function () { return of().filter(eligible).map(function (r) { var P = routeOf(r); return { role: role(r), at: [Math.round(r.x), Math.round(r.y)], o: [r._4z1, r._5z1], Zs: r._Zs1, J: r._Jz1, pts: P && P.map(function (p) { return [Math.round((p.x - los()) * dir() / YD), Math.round(p.y)]; }) }; }); };
     E._dbg = function () { try { return { R: of().filter(eligible).map(function (r) { var o = passTo(r); return { role: role(r), open: Math.round(o.open), deep: Math.round(o.deep), T: +o.T.toFixed(2), bullet: o.bullet, x: Math.round(o.x), y: Math.round(o.y), rx: Math.round(r.x), ry: Math.round(r.y) }; }), pr: pressure(), dir: dir(), los: los() }; } catch (x) { return { err: String(x) }; } };
+    var WT = { pop: 0, idle: 0 };
+    setInterval(function () {
+        if (!watchOn()) { WT.pop = WT.idle = 0; return; }
+        try {
+            var c = insts(99)[0]; if (!c) return;
+            var t = now();
+            if (insts(73).length) {                                   // a pop-up waiting for a tap: press its first button
+                if (!WT.pop) WT.pop = t;
+                else if (t - WT.pop > 1400) {
+                    var B2 = insts(29).concat(insts(36)).filter(function (b) { return b._9n !== undefined && b._9n !== -4 && b._Vm; }).sort(function (a, b) { return a.x - b.x; })[0];
+                    if (B2) { WT.pop = 0; say("watch: continue"); _Vc2(B2._9n)(B2, B2); }
+                }
+            } else WT.pop = 0;
+            if (+c._qA === 1) {                                       // between plays: keep it moving
+                if (!WT.idle) WT.idle = t;
+                else if (t - WT.idle > 2600) { WT.idle = t; _yJ1(c, c); _1E1(c, c); }
+            } else WT.idle = 0;
+        } catch (err) { fail(err); }
+    }, 300);
     console.log("[RB mod] playable defense (engine) ready");
 })();

@@ -2133,7 +2133,7 @@ function rbSbFrame() {
    starts the game; at the final whistle a results card offers another game or the menu.
    It all runs in a scratch league: while an exhibition is on, the game can't write anything
    to storage, so your Dynasty saves are never touched. Leaving goes back to the menu. */
-var RB_EX = { on: false, teams: [0, 1], you: 0, ui: null, fin: null, raf: false, waiting: false, staffed: false, done: false };
+var RB_EX = { on: false, teams: [0, 1], you: 0, cvc: false, ui: null, fin: null, raf: false, waiting: false, staffed: false, done: false };
 
 function rbExRoom() { try { return _Vo._jx(); } catch (err) { return -1; } }   // 0 save-slot screen, 17 match, 21 matchup screen
 function rbExMaster() { try { return _2a1(92) ? _Jm(null, null, 92) : null; } catch (err) { return null; } }
@@ -2222,7 +2222,9 @@ function rbExPick(side, dir) {
     rbExRefresh();
 }
 function rbExSwap(side) {
-    if (side === RB_EX.you) return;
+    // tap YOUR tag again: both teams are played by the CPU and you watch. Tap either tag to take a side back.
+    if (RB_EX.cvc) { RB_EX.cvc = false; RB_EX.you = side; rbExSetUser(rbExMaster()); rbExRefresh(); return; }
+    if (side === RB_EX.you) { RB_EX.cvc = true; rbExRefresh(); return; }
     RB_EX.you = side;
     rbExSetUser(rbExMaster());
     rbExRefresh();
@@ -2341,9 +2343,10 @@ function rbExFinish() {
         return '<div class="side ' + (i ? "b" : "a") + '">' +
                (urls[uid] ? '<img src="' + urls[uid] + '" alt="" onerror="this.outerHTML=\'<div class=ph>' + (c.tla || "") + '</div>\'">' : '<div class="ph">' + (c.tla || "") + "</div>") +
                '<div class="nm">' + (n.nick || n.city).toUpperCase() + '</div><div class="ct">' + n.city.toUpperCase() + "</div>" +
-               (i === RB_EX.you ? '<span class="you">YOU</span>' : "") + "</div>";
+               (i === RB_EX.you && !RB_EX.cvc ? '<span class="you">YOU</span>' : "") + "</div>";
     }
-    var res = w < 0 ? ["tie", "TIE GAME"] : (w === RB_EX.you ? ["win", "YOU WIN!"] : ["lose", "YOU LOSE"]);
+    var res = w < 0 ? ["tie", "TIE GAME"] : (RB_EX.cvc ? ["win", ((function (n) { return n.nick || n.city; })(rbExTeamName(RB_EX.teams[w])) + " WIN").toUpperCase()] :
+              (w === RB_EX.you ? ["win", "YOU WIN!"] : ["lose", "YOU LOSE"]));
     el.innerHTML = '<div class="st"><div class="tag"><span>EXHIBITION</span></div>' +
         '<div class="card">' + half(0) + half(1) + '<div class="mid"></div><div class="in">' + side(0) + side(1) +
         '<div class="fin">FINAL</div><div class="score"><b class="' + (w === 1 ? "lo" : "") + '">0</b><i>-</i><b class="' + (w === 0 ? "lo" : "") + '">0</b></div>' +
@@ -2365,7 +2368,7 @@ function rbExFinish() {
 /* Another game: reload straight back to the matchup screen with the same teams (a reload resets
    the screen setup the game used during the match), where the teams can be changed again. */
 function rbExAgain() {
-    try { sessionStorage.setItem("rb_ex_again", JSON.stringify({ teams: RB_EX.teams, you: RB_EX.you })); } catch (err) {}
+    try { sessionStorage.setItem("rb_ex_again", JSON.stringify({ teams: RB_EX.teams, you: RB_EX.you, cvc: !!RB_EX.cvc })); } catch (err) {}
     rbExQuit();
 }
 /* On load: was Play Again pressed? Then skip the menu and set up the same matchup. */
@@ -2373,7 +2376,7 @@ function rbExResume() {
     var a = null;
     try { a = JSON.parse(sessionStorage.getItem("rb_ex_again") || "null"); sessionStorage.removeItem("rb_ex_again"); } catch (err) {}
     if (!a || !a.teams || a.teams.length !== 2) return false;
-    RB_EX.teams = [a.teams[0] | 0, a.teams[1] | 0]; RB_EX.you = a.you ? 1 : 0;
+    RB_EX.teams = [a.teams[0] | 0, a.teams[1] | 0]; RB_EX.you = a.you ? 1 : 0; RB_EX.cvc = !!a.cvc;
     if (!rbExStart()) rbMenuToast("Setting up your exhibition...");
     return true;
 }
@@ -2704,7 +2707,7 @@ function rbPreDraw(dm, em) {
         if (RB_EX.on && !RB_EX.done) {
             var C = [115.2, 364.8];
             for (var i = 0; i < 2; i++) {
-                var you = i === RB_EX.you, tid = "t" + i, ts = RB_UI_SPOTS[tid];
+                var you = i === RB_EX.you && !RB_EX.cvc, tid = "t" + i, ts = RB_UI_SPOTS[tid];
                 var to = rbUiDrawBtn(dm, tid, you ? "#fff" : "");
                 rbUiText(dm, em, ts[0] + ts[2] / 2 + to, ts[1] + ts[3] / 2 - to + 0.5, you ? "YOU" : "CPU", you ? global._rn : 16777215, 1);
                 var L = "a" + i + "l", R = "a" + i + "r", ls = RB_UI_SPOTS[L], rs = RB_UI_SPOTS[R];
@@ -2727,7 +2730,7 @@ function rbUiHits() {
     for (var id in RB_UI_SPOTS) {
         var b = document.createElement("button");
         b.setAttribute("data-id", id);
-        b.title = id === "set" ? "Game settings" : (id.charAt(0) === "t" ? "Pick the team you play as" : "Change team");
+        b.title = id === "set" ? "Game settings" : (id.charAt(0) === "t" ? "Pick the team you play as (tap YOU again for CPU vs CPU)" : "Change team");
         b.style.cssText = "position:fixed;padding:0;margin:0;border:0;background:transparent;cursor:pointer;-webkit-tap-highlight-color:transparent;outline:none";
         el.appendChild(b);
     }
@@ -3156,7 +3159,7 @@ function rbMenuShow() {
             el.id = "rb-menu";
             // Exhibition tile: a random matchup of two team logos
             var a = Math.floor(Math.random() * 32), b = (a + 1 + Math.floor(Math.random() * 31)) % 32, urls = (typeof RB_SB_LOGO_URLS !== "undefined") ? RB_SB_LOGO_URLS : {};
-            RB_EX.teams = [a, b]; RB_EX.you = 0;                 // the matchup on the tile is the one Exhibition starts with
+            RB_EX.teams = [a, b]; RB_EX.you = 0; RB_EX.cvc = false;   // the matchup on the tile is the one Exhibition starts with
             var tiles = "";
             for (var i = 0; i < RB_MENU_MODES.length; i++) {
                 var m = RB_MENU_MODES[i], art = m.icon;
