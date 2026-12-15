@@ -2518,7 +2518,7 @@ function rbWeatherForce(dm) {
    purple-red stands and sidelines over a warm, olive field. Players and the scorebug are never tinted. */
 var RB_LIGHT = { cur: "day", px: -1 };
 var RB_LIGHT_LOOK = {                  // band: [colour laid over it (r, g, b), strength 0-1]; lights: [colour, strength]
-    night:   { stands: [[70, 80, 105], 0.4], side: [[25, 30, 60], 0.45],   field: [[205, 238, 214], 0.07], pools: [[255, 255, 246], 0.05], lights: [[235, 240, 255], 1] },   // dark crowd; the turf evenly lit by stadium LEDs: vivid green, as on a TV night game
+    night:   { stands: [[70, 80, 105], 0.4], side: [[25, 30, 60], 0.45],   field: [[236, 243, 255], 0.2], pools: [[255, 255, 255], 0.16], lights: [[235, 240, 255], 1] },   // dark crowd, the field lit up bright white by the lights
     evening: { stands: [[40, 30, 90], 0.58], side: [[105, 40, 115], 0.5],  field: [[150, 95, 120], 0.45], lights: [[255, 214, 224], 0.5] }
 };
 RB_LIGHT_LOOK.afternoon = RB_LIGHT_LOOK.night;                // Afternoon looks like Night
