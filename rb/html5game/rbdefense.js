@@ -184,6 +184,7 @@
         var offUid = teamUid(c, offI), offR = rosterFor(offUid, g);
         E.c = c; E.g = g; E.offI = offI; E.defI = defI; E.offUid = offUid; E.defUid = teamUid(c, defI);
         E.offName = teamName(c, offI); E.defName = teamName(c, defI); E.offR = offR;
+        installView();                                              // the AI's touch has to work even if your side has the ball first
         E.ao = true;
     }
     function aoEnd(why) { if (!E.ao) return; E.ao = false; E.phase = ""; inputClear(); say("ao stop: " + why); }
@@ -425,6 +426,7 @@
         if (E.read.blitz && !E.off.run && E.off.intent !== "quick" && chance(0.3 + qs * 0.05)) { E.off.intent = "quick"; E.audible = "HOT ROUTE"; }
         else if (E.read.blitz && E.off.run && chance(0.15 + qs * 0.03)) { E.off.run = false; E.off.intent = "quick"; E.audible = "AUDIBLE"; }
         else if (!E.read.blitz && E.read.hi === 2 && !E.off.run && +c._ky <= 3 && chance(0.25)) { E.off.run = true; E.audible = "AUDIBLE: RUN"; }
+        if (E.forceRun) { E.off.run = true; E.audible = ""; }          // test hook
         if (!ao) {
             var T = E.tend, dp = DMAP[E.call.play];
             T.calls++; if (dp.t === "BLITZ") T.blitz++; if (dp.t === "MAN" || E.call.play === "c0" || E.call.play === "nb") T.man++;
@@ -669,7 +671,16 @@
         var B = ball(), Q = qb(), q = E.qb;
         if (!B || !Q || !q) return;
         var t = (now() - E.snapT) / 1000, st = +B._qA;
-        if (q.mode === "handoff") { if (t > 0.08) A.down = false; return; }
+        if (q.mode === "handoff") {
+            // keep the finger on the back until the game takes the handoff (a fixed short tap could be missed on a slow frame)
+            if (st === 19 || +B._J71 !== Q.id) { A.down = false; return; }
+            var rbk = slots().RB;
+            if (rbk) { A.wx = rbk.x; A.wy = rbk.y; }
+            if (st === 1) { A.down = false; q.miss = (q.miss || 0) + 1; return; }      // the tap missed him: lift (back to the huddle-ready state), then tap again
+            if (st === 2) { A.down = false; q.mode = "run"; try { _it1(B, B, true); } catch (x) { } say("handoff missed: QB keeps it"); return; }
+            A.down = true;
+            return;
+        }
         if (q.mode === "release") {
             if (q.target && q.target.r && !q.reaimed && now() - q.relT > 20) {          // freshest lead right before letting go
                 q.reaimed = true; var o2 = passTo(q.target.r); if (o2.open > -500) { var keep = q.relT; aimAt(o2); q.relT = keep; }
@@ -1286,10 +1297,13 @@
                     if (B2) { WT.pop = 0; say("watch: continue"); _Vc2(B2._9n)(B2, B2); }
                 }
             } else WT.pop = 0;
-            if (+c._qA === 1) {                                       // between plays: keep it moving
-                if (!WT.idle) WT.idle = t;
-                else if (t - WT.idle > 2600) { WT.idle = t; _yJ1(c, c); _1E1(c, c); }
-            } else WT.idle = 0;
+            // between plays the game moves on by itself; only a screen that's waiting for a tap (end of a quarter,
+            // halftime...) gets a nudge, once nothing has changed for a while
+            var key = c._qA + "|" + c._3C + "|" + c._mE1;
+            if (+c._qA === 1 && !E.noNudge) {
+                if (key !== WT.key) { WT.key = key; WT.idle = t; }
+                else if (t - WT.idle > (+c._3C === 13 || +c._3C === 0 ? 2500 : 6000)) { WT.idle = t; say("watch: nudge at stage " + c._3C); _yJ1(c, c); _1E1(c, c); }
+            } else { WT.key = key; WT.idle = t; }
         } catch (err) { fail(err); }
     }, 300);
     console.log("[RB mod] playable defense (engine) ready");
